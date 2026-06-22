@@ -89,23 +89,28 @@ function cacheAvatar(playerName, url, type) {
 
 async function fetchBedrockHeadBase64(tag) {
     try {
-        const res = await fetch(`https://mcprofile.io/api/v1/bedrock/gamertag/${encodeURIComponent(tag)}`);
+        const targetProfileUrl = `https://bedrockviewer.com/profile/${encodeURIComponent(tag)}/`;
+
+        const htmlRes = await fetch(targetProfileUrl);
+        if (!htmlRes.ok) return null;
+
+        const text = await htmlRes.text();
+
+        const headMatch = text.match(/const\s+face\s*=\s*["']([^"']+)["']/);
+        if (!headMatch || !headMatch[1]) return null;
+
+        const head = headMatch[1];
+        const headUrl = `https://bedrockviewer.com${head}`;
+
+        const res = await fetch(headUrl);
         if (!res.ok) return null;
-        const { skin } = await res.json();
-        if (!skin) return null;
+
+        const blob = await res.blob();
         return await new Promise(resolve => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.src = skin;
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = canvas.height = 8;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
-                ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
         });
     } catch {
         return null;
