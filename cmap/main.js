@@ -89,12 +89,10 @@ function cacheAvatar(playerName, url, type) {
 
 async function fetchBedrockHeadBase64(tag) {
     try {
-        const res = await fetch(`/api/playerHeads?tag=${encodeURIComponent(tag)}`);
+        const res = await fetch(`https://mcprofile.io/api/v1/bedrock/gamertag/${encodeURIComponent(tag)}`);
         if (!res.ok) return null;
-
         const { skin } = await res.json();
         if (!skin) return null;
-        
         return await new Promise(resolve => {
             const img = new Image();
             img.crossOrigin = 'anonymous';
