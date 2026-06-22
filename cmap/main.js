@@ -1,40 +1,86 @@
+// =====================================================================
+// CONSTANTS
+// =====================================================================
+
 const GITHUB_USER = 'yuan-miranda';
 const GITHUB_REPO = 'tiles';
 const GITHUB_BRANCH = 'main';
 
 const TILE_SIZE = 512;
 const RESOLUTION = 131072;
-const CENTER = { x: RESOLUTION / 2, y: -RESOLUTION / 2 };
+const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
+const AVATAR_CACHE_DURATION_MS = 10 * 60 * 1000;
+const POLL_INTERVAL_MS = 10_000;
+const EDGE_MARGIN = 64;
+
+const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
+const PLAYER_VISIBILITY_LABELS = {
+    'all': 'All',
+    'followed-only': 'Followed Only',
+    'indicator-only': 'Indicator Only',
+    'marker-only': 'Marker Only',
+    'none': 'None',
+};
+
+// =====================================================================
+// STATE
+// =====================================================================
 
 let map, tileLayer;
 let intervalId = null;
 let latestSha = '';
-let TILE_BASE_URL = '';
+let tileBaseUrl = '';
 let pendingFollowDimensionSwitch = false;
 let tileOutlinesEnabled = localStorage.getItem('tileOutlinesEnabled') === 'true';
-
-const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
-const PLAYER_VISIBILITY_LABELS = { 'all': 'All', 'followed-only': 'Followed Only', 'indicator-only': 'Indicator Only', 'marker-only': 'Marker Only', 'none': 'None' };
 let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
-
-const playerMarkers = {};
 let followedPlayer = localStorage.getItem('followedPlayer') || null;
 
+const playerMarkers = {};
 const edgeIndicatorEls = {};
-const EDGE_MARGIN = 64;
-
-const makeIcon = (url, extra = '') => L.icon({
-    iconUrl: url,
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-    className: `map-icon${extra}`
-});
-
 const playerIconCache = new Map();
-
 const avatarCache = JSON.parse(localStorage.getItem('avatarCache') || '{}');
 const fetchingAvatars = new Set();
+
+let playerPopupOutsideHandler = null;
+
+// =====================================================================
+// UTILITIES
+// =====================================================================
+
+function getCurrentDimension() {
+    return localStorage.getItem('dimensionType') || 'overworld';
+}
+
+function isOnlineByTimestamp(last_seen) {
+    return !!last_seen && (Date.now() / 1000 - last_seen) <= OFFLINE_THRESHOLD_S;
+}
+
+/** Returns true when a player marker should be visible given the current visibility mode. */
+function shouldShowMarker(name) {
+    const v = playerVisibility;
+    return v === 'all' || v === 'marker-only' || (v === 'followed-only' && followedPlayer === name);
+}
+
+/** Returns true when a player edge indicator should be visible given the current visibility mode. */
+function shouldShowIndicator(name) {
+    const v = playerVisibility;
+    return v === 'all' || v === 'indicator-only' || (v === 'followed-only' && followedPlayer === name);
+}
+
+/** Shows a floating element at (x, y), clamped so it stays fully within the viewport. */
+function positionFloatingElement(el, x, y, margin = 8) {
+    el.style.left = '0px';
+    el.style.top = '0px';
+    el.classList.remove('hidden');
+    const { width, height } = el.getBoundingClientRect();
+    el.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin))}px`;
+    el.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - height - margin))}px`;
+}
+
+// =====================================================================
+// AVATAR & ICON
+// =====================================================================
 
 function cacheAvatar(playerName, url, type) {
     avatarCache[playerName] = { url, type, timestamp: Date.now() };
@@ -43,29 +89,27 @@ function cacheAvatar(playerName, url, type) {
 
 async function fetchBedrockHeadBase64(tag) {
     try {
-        const response = await fetch(`https://mcprofile.io/api/v1/bedrock/gamertag/${encodeURIComponent(tag)}`);
-        if (!response.ok) return null;
-        const data = await response.json();
-        if (!data.skin) return null;
+        const res = await fetch(`/api/playerHeads?tag=${encodeURIComponent(tag)}`);
+        if (!res.ok) return null;
 
-        return await new Promise((resolve) => {
+        const { skin } = await res.json();
+        if (!skin) return null;
+        
+        return await new Promise(resolve => {
             const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.src = data.skin;
+            img.crossOrigin = 'anonymous';
+            img.src = skin;
             img.onload = () => {
                 const canvas = document.createElement('canvas');
-                canvas.width = 8;
-                canvas.height = 8;
+                canvas.width = canvas.height = 8;
                 const ctx = canvas.getContext('2d');
-                ctx.clearRect(0, 0, 8, 8);
                 ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8);
                 ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8);
-                
                 resolve(canvas.toDataURL('image/png'));
             };
             img.onerror = () => resolve(null);
         });
-    } catch (e) {
+    } catch {
         return null;
     }
 }
@@ -75,129 +119,74 @@ async function fetchAvatarAsync(playerName) {
     fetchingAvatars.add(playerName);
 
     const isBedrock = playerName.startsWith('.');
-    const lookupName = isBedrock ? playerName.substring(1) : playerName;
-    const defaultJavaUrl = `https://mc-heads.net/avatar/${encodeURIComponent(lookupName)}/16`;
+    const lookupName = isBedrock ? playerName.slice(1) : playerName;
+    const javaUrl = `https://mc-heads.net/avatar/${encodeURIComponent(lookupName)}/16`;
 
     try {
         if (isBedrock) {
-            const bedrockBase64 = await fetchBedrockHeadBase64(lookupName);
-            if (bedrockBase64) {
-                cacheAvatar(playerName, bedrockBase64, 'bedrock');
-            } else {
-                cacheAvatar(playerName, defaultJavaUrl, 'failed');
-            }
+            const base64 = await fetchBedrockHeadBase64(lookupName);
+            cacheAvatar(playerName, base64 ?? javaUrl, base64 ? 'bedrock' : 'failed');
         } else {
-            const res = await fetch(defaultJavaUrl, { method: 'HEAD' });
-            if (res.ok) {
-                cacheAvatar(playerName, defaultJavaUrl, 'java');
-            } else {
-                cacheAvatar(playerName, defaultJavaUrl, 'failed');
-            }
+            const res = await fetch(javaUrl, { method: 'HEAD' });
+            cacheAvatar(playerName, javaUrl, res.ok ? 'java' : 'failed');
         }
-    } catch (e) {
-        cacheAvatar(playerName, defaultJavaUrl, 'failed');
+    } catch {
+        cacheAvatar(playerName, javaUrl, 'failed');
     }
 
     fetchingAvatars.delete(playerName);
-    
-    const keysToRemove = [];
-    playerIconCache.forEach((_, key) => {
-        if (key.startsWith(playerName + '|')) keysToRemove.push(key);
-    });
-    keysToRemove.forEach(k => playerIconCache.delete(k));
 
-    if (playerMarkers[playerName]) {
-        refreshPlayerMarkerAppearance(playerName);
+    // Bust icon cache entries for this player, then refresh all related UI
+    for (const key of playerIconCache.keys()) {
+        if (key.startsWith(playerName + '|')) playerIconCache.delete(key);
     }
-    
-    if (avatarCache[playerName]) {
-        const newAvatarUrl = avatarCache[playerName].url;
-        document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => {
-            img.src = newAvatarUrl;
-        });
-    }
+    if (playerMarkers[playerName]) refreshPlayerMarkerAppearance(playerName);
+    const newUrl = avatarCache[playerName]?.url;
+    if (newUrl) document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = newUrl));
 }
 
 function getPlayerAvatarUrl(playerName) {
-    if (avatarCache[playerName]) {
-        const age = Date.now() - avatarCache[playerName].timestamp;
-        const CACHE_DURATION = 10 * 60 * 1000;
-        if (age < CACHE_DURATION) {
-            return avatarCache[playerName].url;
-        }
-    }
-    
+    const cached = avatarCache[playerName];
+    if (cached && Date.now() - cached.timestamp < AVATAR_CACHE_DURATION_MS) return cached.url;
     fetchAvatarAsync(playerName);
-    
-    const lookupName = playerName.startsWith('.') ? playerName.substring(1) : playerName;
+    const lookupName = playerName.startsWith('.') ? playerName.slice(1) : playerName;
     return `https://mc-heads.net/avatar/${encodeURIComponent(lookupName)}/16`;
 }
 
+function makeLeafletIcon(url, extraClass = '') {
+    return L.icon({ iconUrl: url, iconSize: [16, 16], iconAnchor: [8, 8], className: `map-icon${extraClass}` });
+}
+
 function makePlayerIcon(playerName, { online = true, followed = false } = {}) {
-    const cacheKey = `${playerName}|${online ? 'online' : 'offline'}|${followed ? 'followed' : 'normal'}`;
-    if (!playerIconCache.has(cacheKey)) {
-        playerIconCache.set(cacheKey, makeIcon(
+    const key = `${playerName}|${online ? 1 : 0}|${followed ? 1 : 0}`;
+    if (!playerIconCache.has(key)) {
+        playerIconCache.set(key, makeLeafletIcon(
             getPlayerAvatarUrl(playerName),
             `${online ? '' : ' player-offline'}${followed ? ' player-followed' : ''}`
         ));
     }
-    return playerIconCache.get(cacheKey);
-}
-const compassIcon = makeIcon('images/Compass.png');
-
-function getCurrentDimension() {
-    return localStorage.getItem('dimensionType') || 'overworld';
+    return playerIconCache.get(key);
 }
 
-function getPlayerIconForEntry(entry, isFollowed = false) {
-    return makePlayerIcon(entry.playerName, { online: entry.online, followed: isFollowed });
-}
+const compassIcon = makeLeafletIcon('images/Compass.png');
 
-function refreshPlayerMarkerAppearance(name) {
-    const entry = playerMarkers[name];
-    if (!entry) return;
-    entry.marker.setIcon(getPlayerIconForEntry(entry, followedPlayer === name));
-    applyMarkerTitle(entry.marker, name);
-}
-
-function switchDimension(dimension) {
-    const select = document.getElementById('dimensionType');
-    if (!select || !dimension || select.value === dimension) return false;
-    pendingFollowDimensionSwitch = true;
-    select.value = dimension;
-    select.dispatchEvent(new Event('change'));
-    return true;
-}
-
-function syncFollowedPlayerView(animate = true) {
-    if (!map || !followedPlayer) return;
-    const entry = playerMarkers[followedPlayer];
-    if (!entry) return;
-    syncCoordinateDisplayToFollowed();
-    const currentDim = getCurrentDimension();
-    if (entry.dimension && entry.dimension !== currentDim) {
-        if (!pendingFollowDimensionSwitch) switchDimension(entry.dimension);
-        return;
-    }
-    const target = entry.marker.getLatLng();
-    if (!map.getCenter().equals(target)) {
-        map.setView(target, map.getZoom(), { animate });
-    }
-}
+// =====================================================================
+// SHA & TILE MANAGEMENT
+// =====================================================================
 
 async function fetchLatestSha() {
-    const res = await fetch(`/api/sha`);
-    if (!res.ok) throw new Error(`Proxy API ${res.status}`);
-    const data = await res.json();
-    return data.sha.trim();
+    const res = await fetch('/api/sha');
+    if (!res.ok) throw new Error(`SHA API ${res.status}`);
+    const { sha } = await res.json();
+    return sha.trim();
 }
 
 async function resolveLatestSha() {
     try {
         latestSha = await fetchLatestSha();
-        TILE_BASE_URL = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${latestSha}`;
+        tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${latestSha}`;
     } catch {
-        TILE_BASE_URL = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}`;
+        tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}`;
     }
 }
 
@@ -206,18 +195,50 @@ async function refreshShaAndTiles() {
         const newSha = await fetchLatestSha();
         if (newSha && newSha !== latestSha) {
             latestSha = newSha;
-            TILE_BASE_URL = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${newSha}`;
-            addTileLayer(localStorage.getItem('dimensionType') || 'overworld');
+            tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${newSha}`;
+            addTileLayer(getCurrentDimension());
         }
     } catch { }
 }
 
+const HeatmapTileLayer = L.GridLayer.extend({
+    options: {
+        tileSize: TILE_SIZE,
+        dimension: 'overworld',
+        className: 'heatmap-grid',
+        minNativeZoom: 0,
+        maxNativeZoom: 0,
+    },
+    createTile(coords, done) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'heatmap-tile-wrapper';
+        wrapper.style.cssText = 'width:100%;height:100%;overflow:hidden;';
+        if (tileOutlinesEnabled) {
+            wrapper.style.outline = '1px solid rgba(0,0,0,0.25)';
+            wrapper.style.outlineOffset = '-1px';
+        }
+        const img = document.createElement('img');
+        img.style.cssText = 'width:100%;height:100%;display:block;image-rendering:pixelated;';
+        const tileX = coords.x - CENTER.x / TILE_SIZE;
+        const tileZ = coords.y + CENTER.y / TILE_SIZE;
+        img.src = `${tileBaseUrl}/${this.options.dimension}/tile_${tileX}_${tileZ}.png`;
+        img.onload = () => done(null, wrapper);
+        img.onerror = () => { img.style.display = 'none'; done(null, wrapper); };
+        wrapper.appendChild(img);
+        return wrapper;
+    },
+});
+
+function addTileLayer(dimension) {
+    if (tileLayer) map.removeLayer(tileLayer);
+    tileLayer = new HeatmapTileLayer({ dimension }).addTo(map);
+    applyTileOutlineState();
+}
+
 function applyTileOutlineState() {
     if (!map) return;
-    const tilePane = map.getPane('tilePane');
-    if (!tilePane) return;
-    tilePane.querySelectorAll('.heatmap-tile-wrapper').forEach(el => {
-        el.style.outline = tileOutlinesEnabled ? '1px solid rgba(0, 0, 0, 0.25)' : '';
+    map.getPane('tilePane')?.querySelectorAll('.heatmap-tile-wrapper').forEach(el => {
+        el.style.outline = tileOutlinesEnabled ? '1px solid rgba(0,0,0,0.25)' : '';
         el.style.outlineOffset = tileOutlinesEnabled ? '-1px' : '';
     });
 }
@@ -228,85 +249,28 @@ function setTileOutlinesEnabled(enabled) {
     applyTileOutlineState();
 }
 
-function toggleTileOutlines() {
-    setTileOutlinesEnabled(!tileOutlinesEnabled);
-}
+function toggleTileOutlines() { setTileOutlinesEnabled(!tileOutlinesEnabled); }
 
-function applyPlayerVisibility() {
-    const showMarkers = playerVisibility === 'all' || playerVisibility === 'marker-only';
-    const showIndicators = playerVisibility === 'all' || playerVisibility === 'indicator-only';
-    const followedOnly = playerVisibility === 'followed-only';
-
-    if (followedPlayer && (playerVisibility === 'indicator-only' || playerVisibility === 'none')) {
-        followedPlayer = null;
-        localStorage.removeItem('followedPlayer');
-        updatePlayerPanelToggleIcon();
-        updatePlayerPanel();
-    }
-
-    for (const name of Object.keys(playerMarkers)) {
-        const entry = playerMarkers[name];
-        const isFollowed = followedPlayer === name;
-        const showThisMarker = followedOnly ? isFollowed : showMarkers;
-        const showThisIndicator = followedOnly ? isFollowed : showIndicators;
-
-        if (showThisMarker) {
-            if (map && !map.hasLayer(entry.marker)) entry.marker.addTo(map);
-        } else {
-            if (map && map.hasLayer(entry.marker)) entry.marker.remove();
-        }
-
-        if (!showThisIndicator) {
-            if (edgeIndicatorEls[name]) edgeIndicatorEls[name].classList.add('hidden');
-        }
-    }
-
-    if (showIndicators || followedOnly) updateAllEdgeIndicators();
-}
-
-function cyclePlayerVisibility() {
-    const idx = PLAYER_VISIBILITY_MODES.indexOf(playerVisibility);
-    playerVisibility = PLAYER_VISIBILITY_MODES[(idx + 1) % PLAYER_VISIBILITY_MODES.length];
-    localStorage.setItem('playerVisibility', playerVisibility);
-    applyPlayerVisibility();
-}
-
-const HeatmapTileLayer = L.GridLayer.extend({
-    options: { tileSize: TILE_SIZE, dimension: 'overworld', className: 'heatmap-grid', minNativeZoom: 0, maxNativeZoom: 0 },
-    createTile(coords, done) {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'heatmap-tile-wrapper';
-        wrapper.style.cssText = 'width:100%;height:100%;overflow:hidden;';
-        if (tileOutlinesEnabled) {
-            wrapper.style.outline = '1px solid rgba(0, 0, 0, 0.25)';
-            wrapper.style.outlineOffset = '-1px';
-        }
-        const img = document.createElement('img');
-        img.style.cssText = 'width:100%;height:100%;display:block;image-rendering:pixelated;';
-        const tileX = coords.x - (CENTER.x / TILE_SIZE);
-        const tileZ = coords.y + (CENTER.y / TILE_SIZE);
-        img.src = `${TILE_BASE_URL}/${this.options.dimension}/tile_${tileX}_${tileZ}.png`;
-        img.onload = () => done(null, wrapper);
-        img.onerror = () => { img.style.display = 'none'; wrapper.style.border = 'none'; done(null, wrapper); };
-        wrapper.appendChild(img);
-        return wrapper;
-    }
-});
-
-function addTileLayer(dimension) {
-    if (tileLayer) map.removeLayer(tileLayer);
-    tileLayer = new HeatmapTileLayer({ dimension }).addTo(map);
-    applyTileOutlineState();
-}
+// =====================================================================
+// MAP SETUP & COORDINATES
+// =====================================================================
 
 function createMapInstance() {
     const savedLat = parseFloat(localStorage.getItem('mapLat')) || CENTER.y;
     const savedLng = parseFloat(localStorage.getItem('mapLng')) || CENTER.x;
     const savedZoom = parseFloat(localStorage.getItem('mapZoom')) || 0;
+
     map = L.map('map', {
-        crs: L.CRS.Simple, minZoom: 0, maxZoom: 4, zoomSnap: 1, zoomDelta: 1, zoomControl: false,
-        maxBounds: [[0, RESOLUTION], [-RESOLUTION, 0]], maxBoundsViscosity: 0.7, attributionControl: false,
+        crs: L.CRS.Simple,
+        minZoom: 0, maxZoom: 4,
+        zoomSnap: 1, zoomDelta: 1,
+        zoomControl: false,
+        maxBounds: [[0, RESOLUTION], [-RESOLUTION, 0]],
+        maxBoundsViscosity: 0.7,
+        attributionControl: false,
     }).setView([savedLat, savedLng], savedZoom);
+
+    map.on('mousemove', ({ latlng }) => setCoordinateDisplayFromLatLng(latlng));
     map.on('moveend zoomend', () => {
         const c = map.getCenter();
         localStorage.setItem('mapLat', c.lat);
@@ -324,10 +288,8 @@ function setCoordinateDisplay(mc_x, mc_z) {
     document.getElementById('tileY').textContent = Math.floor(mc_z / TILE_SIZE);
 }
 
-function setCoordinateDisplayFromLatLng(latlng) {
-    const mc_x = Math.floor(latlng.lng - CENTER.x);
-    const mc_z = -Math.floor(latlng.lat - CENTER.y);
-    setCoordinateDisplay(mc_x, mc_z);
+function setCoordinateDisplayFromLatLng({ lng, lat }) {
+    setCoordinateDisplay(Math.floor(lng - CENTER.x), -Math.floor(lat - CENTER.y));
 }
 
 function syncCoordinateDisplayToFollowed() {
@@ -338,20 +300,12 @@ function syncCoordinateDisplayToFollowed() {
     return true;
 }
 
-function displayCoordinates() {
-    map.on('mousemove', ({ latlng }) => {
-        setCoordinateDisplayFromLatLng(latlng);
-    });
-}
-
 function centerToOrigin() {
-    if (!map) return;
-    map.setView([CENTER.y, CENTER.x], map.getZoom(), { animate: true });
+    if (map) map.setView([CENTER.y, CENTER.x], map.getZoom(), { animate: true });
 }
 
 function applyMarkerTitle(marker, title) {
-    if (!title) return;
-    if (marker._icon) marker._icon.title = title;
+    if (title && marker._icon) marker._icon.title = title;
 }
 
 function addMarker(icon, y, x, title, text = '') {
@@ -373,24 +327,109 @@ function addPlayerMarker(icon, y, x, playerName) {
     marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         closePlayerPopup();
-        const pt = map.latLngToContainerPoint(marker.getLatLng());
-        openPlayerPopup(playerName, pt);
+        openPlayerPopup(playerName, map.latLngToContainerPoint(marker.getLatLng()));
     });
     return marker;
 }
 
-function isOnlineByTimestamp(last_seen) {
-    if (!last_seen) return false;
-    return (Date.now() / 1000 - last_seen) <= OFFLINE_THRESHOLD_S;
+// =====================================================================
+// PLAYER VISIBILITY
+// =====================================================================
+
+function applyPlayerVisibility() {
+    // Modes that can't show followed players must clear the follow state first
+    if (followedPlayer && (playerVisibility === 'indicator-only' || playerVisibility === 'none')) {
+        unfollowPlayer({ reapplyVisibility: false });
+    }
+    for (const name of Object.keys(playerMarkers)) {
+        const { marker } = playerMarkers[name];
+        if (shouldShowMarker(name)) {
+            if (map && !map.hasLayer(marker)) marker.addTo(map);
+        } else {
+            if (map && map.hasLayer(marker)) marker.remove();
+        }
+        if (!shouldShowIndicator(name)) edgeIndicatorEls[name]?.classList.add('hidden');
+    }
+    updateAllEdgeIndicators();
 }
 
-async function fetchPlayerData() {
-    try {
-        const res = await fetch(`/api/players`);
-        if (!res.ok) return null;
-        const all = await res.json();
-        return all.map(p => ({ ...p, online: isOnlineByTimestamp(p.last_seen) }));
-    } catch { return null; }
+function cyclePlayerVisibility() {
+    const idx = PLAYER_VISIBILITY_MODES.indexOf(playerVisibility);
+    playerVisibility = PLAYER_VISIBILITY_MODES[(idx + 1) % PLAYER_VISIBILITY_MODES.length];
+    localStorage.setItem('playerVisibility', playerVisibility);
+    applyPlayerVisibility();
+}
+
+// =====================================================================
+// PLAYER FOLLOW
+// =====================================================================
+
+function switchDimension(dimension) {
+    const select = document.getElementById('dimensionType');
+    if (!select || !dimension || select.value === dimension) return false;
+    pendingFollowDimensionSwitch = true;
+    select.value = dimension;
+    select.dispatchEvent(new Event('change'));
+    return true;
+}
+
+function syncFollowedPlayerView(animate = true) {
+    if (!map || !followedPlayer) return;
+    const entry = playerMarkers[followedPlayer];
+    if (!entry) return;
+    syncCoordinateDisplayToFollowed();
+    const currentDim = getCurrentDimension();
+    if (entry.dimension && entry.dimension !== currentDim) {
+        if (!pendingFollowDimensionSwitch) switchDimension(entry.dimension);
+        return;
+    }
+    const target = entry.marker.getLatLng();
+    if (!map.getCenter().equals(target)) map.setView(target, map.getZoom(), { animate });
+}
+
+function focusPlayer(name) {
+    const entry = playerMarkers[name];
+    if (!entry) return;
+    const previous = followedPlayer;
+    followedPlayer = name;
+    localStorage.setItem('followedPlayer', name);
+    if (previous && previous !== name) refreshPlayerMarkerAppearance(previous);
+    refreshPlayerMarkerAppearance(name);
+    syncCoordinateDisplayToFollowed();
+    if (playerVisibility === 'followed-only') applyPlayerVisibility();
+    updatePlayerPanel();
+    if (entry.dimension && entry.dimension !== getCurrentDimension()) {
+        switchDimension(entry.dimension);
+    } else {
+        syncFollowedPlayerView(true);
+    }
+}
+
+/**
+ * Stops following the current player.
+ * Pass `reapplyVisibility: false` when called from within applyPlayerVisibility to prevent recursion.
+ */
+function unfollowPlayer({ reapplyVisibility = true } = {}) {
+    if (!followedPlayer) return;
+    const name = followedPlayer;
+    followedPlayer = null;
+    localStorage.removeItem('followedPlayer');
+    refreshPlayerMarkerAppearance(name);
+    if (map) setCoordinateDisplayFromLatLng(map.getCenter());
+    updatePlayerPanelToggleIcon();
+    updatePlayerPanel();
+    if (reapplyVisibility && playerVisibility === 'followed-only') applyPlayerVisibility();
+}
+
+// =====================================================================
+// PLAYER MARKERS
+// =====================================================================
+
+function refreshPlayerMarkerAppearance(name) {
+    const entry = playerMarkers[name];
+    if (!entry) return;
+    entry.marker.setIcon(makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name }));
+    applyMarkerTitle(entry.marker, name);
 }
 
 function setMarkerOnline(name, online) {
@@ -402,6 +441,74 @@ function setMarkerOnline(name, online) {
     updatePlayerPanel();
 }
 
+function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, online, last_seen) {
+    const inCurrentDim = dimension === getCurrentDimension();
+    let entry = playerMarkers[playerName];
+
+    // Update mutable metadata on existing entry
+    if (entry) Object.assign(entry, { dimension, last_seen, mc_x, mc_z });
+
+    if (!inCurrentDim) {
+        // Player is in a different dimension — track position but keep off the map
+        if (!entry) {
+            const marker = L.marker([mapY, mapX]);
+            marker._cmap_title = playerName;
+            marker.on('add', () => applyMarkerTitle(marker, playerName));
+            marker.on('click', (e) => {
+                L.DomEvent.stopPropagation(e);
+                openPlayerPopup(playerName, map.latLngToContainerPoint(marker.getLatLng()));
+            });
+            playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
+        } else if (entry.online !== online) {
+            entry.online = online;
+        }
+        refreshPlayerMarkerAppearance(playerName);
+        removeEdgeIndicator(playerName);
+        updatePlayerPanel();
+        return;
+    }
+
+    // Player is in the current dimension
+    if (entry) {
+        if (shouldShowMarker(playerName) && !map.hasLayer(entry.marker)) entry.marker.addTo(map);
+        entry.marker.setLatLng([mapY, mapX]);
+        if (entry.online !== online) setMarkerOnline(playerName, online);
+    } else {
+        const marker = addPlayerMarker(makePlayerIcon(playerName, { online }), mapY, mapX, playerName);
+        if (!shouldShowMarker(playerName)) marker.remove();
+        playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
+    }
+    refreshPlayerMarkerAppearance(playerName);
+    updateEdgeIndicator(playerName);
+    if (playerName === followedPlayer) syncCoordinateDisplayToFollowed();
+}
+
+async function fetchPlayerData() {
+    try {
+        const res = await fetch('/api/players');
+        if (!res.ok) return null;
+        const all = await res.json();
+        return all.map(p => ({ ...p, online: isOnlineByTimestamp(p.last_seen) }));
+    } catch {
+        return null;
+    }
+}
+
+async function updatePlayerMarkers() {
+    const data = await fetchPlayerData();
+    if (!data) return;
+    for (const { player_name, x, z, dimension, online, last_seen } of data) {
+        updateOrAddPlayerMarker(player_name, dimension, x + CENTER.x, -z + CENTER.y, x, z, online, last_seen);
+    }
+    syncFollowedPlayerView(true);
+    updatePlayerPanel();
+    updateAllEdgeIndicators();
+}
+
+// =====================================================================
+// EDGE INDICATORS
+// =====================================================================
+
 function getOrCreateEdgeEl(name) {
     if (edgeIndicatorEls[name]) return edgeIndicatorEls[name];
     const el = document.createElement('div');
@@ -410,55 +517,43 @@ function getOrCreateEdgeEl(name) {
     el.innerHTML = `<img class="edge-sprite" src="${getPlayerAvatarUrl(name)}" alt="${name}">`;
     el.addEventListener('click', () => focusPlayer(name));
     document.getElementById('edgeIndicators').appendChild(el);
-    edgeIndicatorEls[name] = el;
-    return el;
+    return (edgeIndicatorEls[name] = el);
 }
 
 function removeEdgeIndicator(name) {
-    if (edgeIndicatorEls[name]) {
-        edgeIndicatorEls[name].remove();
-        delete edgeIndicatorEls[name];
-    }
+    edgeIndicatorEls[name]?.remove();
+    delete edgeIndicatorEls[name];
 }
 
 function getVisibleViewportHeight() {
-    return window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    return window.visualViewport?.height ?? window.innerHeight;
 }
 
 function updateEdgeIndicator(name) {
     const entry = playerMarkers[name];
     if (!entry) { removeEdgeIndicator(name); return; }
-    const currentDim = getCurrentDimension();
-    const differentDim = entry.dimension && entry.dimension !== currentDim;
-    if (differentDim) {
-        removeEdgeIndicator(name);
-        return;
-    }
-    const showIndicators = playerVisibility === 'all' || playerVisibility === 'indicator-only';
-    const followedOnly = playerVisibility === 'followed-only';
-    if (!showIndicators && !(followedOnly && followedPlayer === name)) {
-        if (edgeIndicatorEls[name]) edgeIndicatorEls[name].classList.add('hidden');
-        return;
-    }
+    if (entry.dimension && entry.dimension !== getCurrentDimension()) { removeEdgeIndicator(name); return; }
+    if (!shouldShowIndicator(name)) { edgeIndicatorEls[name]?.classList.add('hidden'); return; }
+
     const mapEl = document.getElementById('map');
     const W = mapEl.clientWidth, H = getVisibleViewportHeight();
     const pt = map.latLngToContainerPoint(entry.marker.getLatLng());
     const pad = 24;
     const onScreen = pt.x >= pad && pt.x <= W - pad && pt.y >= pad && pt.y <= H - pad;
-    if (onScreen) {
-        if (edgeIndicatorEls[name]) edgeIndicatorEls[name].classList.add('hidden');
-        return;
-    }
+    if (onScreen) { edgeIndicatorEls[name]?.classList.add('hidden'); return; }
+
     const el = getOrCreateEdgeEl(name);
     el.classList.remove('hidden');
     el.classList.toggle('offline', !entry.online);
+
     const cx = W / 2, cy = H / 2;
     const dx = pt.x - cx, dy = pt.y - cy;
-    const halfW = cx - (EDGE_MARGIN / 2), halfH = cy - EDGE_MARGIN;
+    const halfW = cx - EDGE_MARGIN / 2, halfH = cy - EDGE_MARGIN;
     const absDx = Math.abs(dx), absDy = Math.abs(dy);
     let ex, ey;
-    if (absDx < 0.001 && absDy < 0.001) { ex = cx; ey = EDGE_MARGIN; }
-    else if (absDx === 0 || halfW / absDx >= halfH / absDy) {
+    if (absDx < 0.001 && absDy < 0.001) {
+        ex = cx; ey = EDGE_MARGIN;
+    } else if (absDx === 0 || halfW / absDx >= halfH / absDy) {
         ey = cy + Math.sign(dy) * halfH;
         ex = cx + (absDy > 0.001 ? dx * (halfH / absDy) : 0);
     } else {
@@ -473,262 +568,154 @@ function updateAllEdgeIndicators() {
     for (const name of Object.keys(playerMarkers)) updateEdgeIndicator(name);
 }
 
-function updatePlayerPanelToggleIcon() {
-    const btn = document.getElementById('playerPanelToggle');
-    const img = btn.querySelector('img');
-    if (followedPlayer) {
-        img.src = getPlayerAvatarUrl(followedPlayer);
-        img.alt = followedPlayer;
-    } else {
-        img.src = 'images/Player.png';
-        img.alt = 'Players';
-    }
-}
+// =====================================================================
+// PLAYER PANEL
+// =====================================================================
 
-function focusPlayer(name) {
-    const entry = playerMarkers[name];
-    if (!entry) return;
-    const currentDim = getCurrentDimension();
-    const previousFollowed = followedPlayer;
-    followedPlayer = name;
-    localStorage.setItem('followedPlayer', followedPlayer);
-    if (previousFollowed !== followedPlayer) {
-        refreshPlayerMarkerAppearance(previousFollowed);
-    }
-    refreshPlayerMarkerAppearance(followedPlayer);
-    syncCoordinateDisplayToFollowed();
-    if (playerVisibility === 'followed-only') applyPlayerVisibility();
-    updatePlayerPanel();
-    if (entry.dimension && entry.dimension !== currentDim) {
-        switchDimension(entry.dimension);
-        return;
-    }
-    syncFollowedPlayerView(true);
+function updatePlayerPanelToggleIcon() {
+    const img = document.getElementById('playerPanelToggle').querySelector('img');
+    img.src = followedPlayer ? getPlayerAvatarUrl(followedPlayer) : 'images/Player.png';
+    img.alt = followedPlayer ?? 'Players';
 }
 
 function updatePlayerPanel() {
     const list = document.getElementById('playerPanelList');
     const countEl = document.getElementById('playerPanelCount');
     const names = Object.keys(playerMarkers);
-    const onlineCount = names.filter(n => playerMarkers[n].online).length;
-    const totalCount = names.length;
-    countEl.textContent = `${onlineCount}/${totalCount}`;
+    const online = names.filter(n => playerMarkers[n].online).length;
+    countEl.textContent = `${online}/${names.length}`;
     updatePlayerPanelToggleIcon();
-    if (names.length === 0) {
+
+    if (!names.length) {
         list.innerHTML = '<div class="player-panel-empty">No players loaded</div>';
         return;
     }
-    names.sort((a, b) => (playerMarkers[a].online ? 0 : 1) - (playerMarkers[b].online ? 0 : 1) || a.localeCompare(b));
+
+    names.sort((a, b) =>
+        (playerMarkers[a].online ? 0 : 1) - (playerMarkers[b].online ? 0 : 1) || a.localeCompare(b)
+    );
+
     const currentDim = getCurrentDimension();
     list.innerHTML = names.map(name => {
         const entry = playerMarkers[name];
         const isFollowed = followedPlayer === name;
         const diffDim = entry.dimension && entry.dimension !== currentDim;
-        return `
-            <div class="player-panel-item${isFollowed ? ' followed' : ''}${!entry.online ? ' offline' : ''}" data-name="${name}">
-                <img class="player-panel-avatar${entry.online ? '' : ' player-offline'}${isFollowed ? ' player-followed' : ''}" src="${getPlayerAvatarUrl(name)}" alt="${name}">
-                <span class="player-panel-name">${name}</span>
-                ${isFollowed ? '<span class="player-panel-following">Following</span>' : ''}
-                ${diffDim ? `<span class="player-panel-dim">${entry.dimension.replace('the_', '')}</span>` : ''}
-            </div>`;
+        return `<div class="player-panel-item${isFollowed ? ' followed' : ''}${!entry.online ? ' offline' : ''}" data-name="${name}">
+            <img class="player-panel-avatar${entry.online ? '' : ' player-offline'}${isFollowed ? ' player-followed' : ''}"
+                src="${getPlayerAvatarUrl(name)}" alt="${name}">
+            <span class="player-panel-name">${name}</span>
+            ${isFollowed ? '<span class="player-panel-following">Following</span>' : ''}
+            ${diffDim ? `<span class="player-panel-dim">${entry.dimension.replace('the_', '')}</span>` : ''}
+        </div>`;
     }).join('');
+
     list.querySelectorAll('.player-panel-item').forEach(el => {
         el.addEventListener('click', () => {
             const name = el.dataset.name;
             if (playerVisibility === 'indicator-only' || playerVisibility === 'none') return;
-            if (followedPlayer === name) {
-                followedPlayer = null;
-                localStorage.removeItem('followedPlayer');
-                refreshPlayerMarkerAppearance(name);
-                if (map) setCoordinateDisplayFromLatLng(map.getCenter());
-                if (playerVisibility === 'followed-only') applyPlayerVisibility();
-                updatePlayerPanelToggleIcon();
-                updatePlayerPanel();
-            } else {
-                focusPlayer(name);
-            }
+            followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
         });
     });
 }
 
-function togglePlayerPanel() { document.getElementById('playerPanelDropdown').classList.toggle('hidden'); }
-
-function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, online, last_seen) {
-    const currentDim = getCurrentDimension();
-    const entry = playerMarkers[playerName];
-    if (entry) {
-        entry.dimension = dimension;
-        entry.last_seen = last_seen;
-        entry.mc_x = mc_x;
-        entry.mc_z = mc_z;
-        entry.playerName = playerName;
-    }
-    if (dimension !== currentDim) {
-        if (!entry) {
-            const marker = L.marker([mapY, mapX]);
-            marker._cmap_title = playerName;
-            marker.on('add', () => applyMarkerTitle(marker, playerName));
-            marker.on('click', (e) => {
-                L.DomEvent.stopPropagation(e);
-                const pt = map.latLngToContainerPoint(marker.getLatLng());
-                openPlayerPopup(playerName, pt);
-            });
-            playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
-        } else {
-            if (entry.online !== online) {
-                entry.online = online;
-                refreshPlayerMarkerAppearance(playerName);
-            }
-        }
-        refreshPlayerMarkerAppearance(playerName);
-        removeEdgeIndicator(playerName);
-        updatePlayerPanel();
-        return;
-    }
-    if (entry) {
-        const showMarkers = playerVisibility === 'all' || playerVisibility === 'marker-only'
-            || (playerVisibility === 'followed-only' && followedPlayer === playerName);
-        if (showMarkers && !map.hasLayer(entry.marker)) entry.marker.addTo(map);
-        entry.marker.setLatLng([mapY, mapX]);
-        if (entry.online !== online) setMarkerOnline(playerName, online);
-    } else {
-        const marker = addPlayerMarker(makePlayerIcon(playerName, { online }), mapY, mapX, playerName);
-        const showMarkers = playerVisibility === 'all' || playerVisibility === 'marker-only'
-            || (playerVisibility === 'followed-only' && followedPlayer === playerName);
-        if (!showMarkers) marker.remove();
-        playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
-    }
-    refreshPlayerMarkerAppearance(playerName);
-    updateEdgeIndicator(playerName);
-    if (playerName === followedPlayer) syncCoordinateDisplayToFollowed();
+function togglePlayerPanel() {
+    document.getElementById('playerPanelDropdown').classList.toggle('hidden');
 }
 
-async function updatePlayerMarkers() {
-    const data = await fetchPlayerData();
-    if (data === null) return;
-    for (const { player_name, x, z, dimension, online, last_seen } of data) {
-        updateOrAddPlayerMarker(player_name, dimension, x + CENTER.x, -z + CENTER.y, x, z, online, last_seen);
+// =====================================================================
+// PLAYER POPUP
+// =====================================================================
+
+function closePlayerPopup() {
+    document.getElementById('playerPopup').classList.add('hidden');
+    if (playerPopupOutsideHandler) {
+        document.removeEventListener('click', playerPopupOutsideHandler);
+        playerPopupOutsideHandler = null;
     }
-    syncFollowedPlayerView(true);
-    updatePlayerPanel();
-    updateAllEdgeIndicators();
 }
+
+function openPlayerPopup(name, markerContainerPoint) {
+    const entry = playerMarkers[name];
+    if (!entry) return;
+    closePlayerPopup();
+
+    const popup = document.getElementById('playerPopup');
+    const avatar = document.getElementById('playerPopupAvatar');
+    avatar.src = getPlayerAvatarUrl(name);
+    avatar.alt = name;
+    document.getElementById('playerPopupName').textContent = name;
+    document.getElementById('playerPopupCoords').textContent = `x: ${entry.mc_x}  z: ${entry.mc_z}`;
+
+    const followBtn = document.getElementById('playerPopupFollowBtn');
+    followBtn.textContent = followedPlayer === name ? 'Unfollow' : 'Follow';
+    followBtn.onclick = () => {
+        followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
+        closePlayerPopup();
+    };
+
+    positionFloatingElement(popup, markerContainerPoint.x + 10, markerContainerPoint.y);
+
+    setTimeout(() => {
+        playerPopupOutsideHandler = (e) => {
+            if (!document.getElementById('playerPopup').contains(e.target)) closePlayerPopup();
+        };
+        document.addEventListener('click', playerPopupOutsideHandler);
+    }, 0);
+}
+
+// =====================================================================
+// CONTEXT MENU
+// =====================================================================
 
 function createMapContextMenu(e) {
     e.preventDefault();
     closePlayerPopup();
-    const menu = document.getElementById('contextMenu');
-    const clientX = e.clientX ?? 0;
-    const clientY = e.clientY ?? 0;
-    const latlng = map ? map.mouseEventToLatLng(e) : null;
+
+    const latlng = map?.mouseEventToLatLng(e);
     const mc_x = Math.floor((latlng?.lng ?? CENTER.x) - CENTER.x);
     const mc_z = -Math.floor((latlng?.lat ?? CENTER.y) - CENTER.y);
     const tileX = Math.floor(mc_x / TILE_SIZE);
     const tileY = Math.floor(mc_z / TILE_SIZE);
+    const menu = document.getElementById('contextMenu');
 
     document.getElementById('copyCoordinatesBtn').querySelector('.ctx-value').textContent = `${mc_x}, ${mc_z}`;
     document.getElementById('copyTileBtn').querySelector('.ctx-value').textContent = `${tileX} ${tileY}`;
     document.getElementById('toggleTileOutlinesBtn').querySelector('.ctx-value').textContent = tileOutlinesEnabled ? 'On' : 'Off';
     document.getElementById('playerVisibilityBtn').querySelector('.ctx-value').textContent = PLAYER_VISIBILITY_LABELS[playerVisibility];
 
-    menu.style.left = '0px';
-    menu.style.top = '0px';
-    menu.classList.remove('hidden');
-    function close() { menu.classList.add('hidden'); }
+    const close = () => menu.classList.add('hidden');
     document.getElementById('copyCoordinatesBtn').onclick = () => { navigator.clipboard.writeText(`${mc_x}, ${mc_z}`); close(); };
     document.getElementById('copyTileBtn').onclick = () => { navigator.clipboard.writeText(`${tileX} ${tileY}`); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); close(); };
+
+    positionFloatingElement(menu, e.clientX ?? 0, e.clientY ?? 0);
     setTimeout(() => document.addEventListener('click', close, { once: true }), 0);
-
-    const rect = menu.getBoundingClientRect();
-    const margin = 8;
-    const maxLeft = window.innerWidth - rect.width - margin;
-    const maxTop = window.innerHeight - rect.height - margin;
-    menu.style.left = `${Math.max(margin, Math.min(clientX, maxLeft))}px`;
-    menu.style.top = `${Math.max(margin, Math.min(clientY, maxTop))}px`;
 }
 
-function closePlayerPopup() {
-    document.getElementById('playerPopup').classList.add('hidden');
-    if (closePlayerPopup._outsideHandler) {
-        document.removeEventListener('click', closePlayerPopup._outsideHandler);
-        closePlayerPopup._outsideHandler = null;
-    }
-}
+// =====================================================================
+// DIMENSION SELECTOR & POLLING
+// =====================================================================
 
-function openPlayerPopup(name, markerContainerPoint) {
-    closePlayerPopup();
-    const entry = playerMarkers[name];
-    if (!entry) return;
-
-    const popup = document.getElementById('playerPopup');
-    document.getElementById('playerPopupAvatar').src = getPlayerAvatarUrl(name);
-    document.getElementById('playerPopupAvatar').alt = name;
-    document.getElementById('playerPopupName').textContent = name;
-    document.getElementById('playerPopupCoords').textContent = `x: ${entry.mc_x}  z: ${entry.mc_z}`;
-
-    const followBtn = document.getElementById('playerPopupFollowBtn');
-    const isFollowed = followedPlayer === name;
-    followBtn.textContent = isFollowed ? 'Unfollow' : 'Follow';
-    followBtn.onclick = () => {
-        if (followedPlayer === name) {
-            followedPlayer = null;
-            localStorage.removeItem('followedPlayer');
-            refreshPlayerMarkerAppearance(name);
-            if (map) setCoordinateDisplayFromLatLng(map.getCenter());
-            updatePlayerPanelToggleIcon();
-            updatePlayerPanel();
-        } else {
-            focusPlayer(name);
-        }
-        closePlayerPopup();
-    };
-
-    // Position: top-left of popup aligns with the marker icon, then clamp to screen
-    popup.style.left = '0px';
-    popup.style.top = '0px';
-    popup.classList.remove('hidden');
-
-    const rect = popup.getBoundingClientRect();
-    const margin = 8;
-    const anchorX = markerContainerPoint.x + 10;
-    const anchorY = markerContainerPoint.y;
-    const maxLeft = window.innerWidth - rect.width - margin;
-    const maxTop = window.innerHeight - rect.height - margin;
-    popup.style.left = `${Math.max(margin, Math.min(anchorX, maxLeft))}px`;
-    popup.style.top = `${Math.max(margin, Math.min(anchorY, maxTop))}px`;
-
-    setTimeout(() => {
-        function onOutsideClick(e) {
-            const popup = document.getElementById('playerPopup');
-            if (popup && popup.contains(e.target)) return;
-            closePlayerPopup();
-            document.removeEventListener('click', onOutsideClick);
-        }
-        closePlayerPopup._outsideHandler = onOutsideClick;
-        document.addEventListener('click', onOutsideClick);
-    }, 0);
-}
-
-
-function dimensionTypeListener() {
+function initDimensionSelector() {
     const select = document.getElementById('dimensionType');
     select.addEventListener('change', async () => {
         if (map) {
-            localStorage.setItem('mapLat', map.getCenter().lat);
-            localStorage.setItem('mapLng', map.getCenter().lng);
+            const c = map.getCenter();
+            localStorage.setItem('mapLat', c.lat);
+            localStorage.setItem('mapLng', c.lng);
             localStorage.setItem('mapZoom', map.getZoom());
             map.remove();
         }
-        Object.keys(edgeIndicatorEls).forEach(k => { edgeIndicatorEls[k].remove(); delete edgeIndicatorEls[k]; });
-        Object.keys(playerMarkers).forEach(k => delete playerMarkers[k]);
+        // Tear down all per-dimension state
+        for (const k of Object.keys(edgeIndicatorEls)) { edgeIndicatorEls[k].remove(); delete edgeIndicatorEls[k]; }
+        for (const k of Object.keys(playerMarkers)) delete playerMarkers[k];
+
         localStorage.setItem('dimensionType', select.value);
         await resolveLatestSha();
         createMapInstance();
         addTileLayer(select.value);
-        displayCoordinates();
         setCoordinateDisplayFromLatLng(map.getCenter());
         addMarker(compassIcon, CENTER.y, CENTER.x, 'spawn', '0, 0');
         await updatePlayerMarkers();
@@ -740,27 +727,57 @@ function dimensionTypeListener() {
     select.dispatchEvent(new Event('change'));
 }
 
-function startInterval() { if (!intervalId) intervalId = setInterval(async () => { await refreshShaAndTiles(); await updatePlayerMarkers(); }, 10_000); }
-function stopInterval() { clearInterval(intervalId); intervalId = null; }
+function startInterval() {
+    if (!intervalId) intervalId = setInterval(async () => {
+        await refreshShaAndTiles();
+        await updatePlayerMarkers();
+    }, POLL_INTERVAL_MS);
+}
 
-function eventListener() {
+function stopInterval() {
+    clearInterval(intervalId);
+    intervalId = null;
+}
+
+// =====================================================================
+// EVENT LISTENERS
+// =====================================================================
+
+function initEventListeners() {
     const mapEl = document.getElementById('map');
     mapEl.addEventListener('mousedown', e => { if (e.button === 0) { mapEl.style.cursor = 'grabbing'; stopInterval(); } });
     mapEl.addEventListener('mouseup', e => { if (e.button === 0) { mapEl.style.cursor = 'crosshair'; startInterval(); } });
     mapEl.addEventListener('contextmenu', createMapContextMenu);
-    document.addEventListener('keydown', e => { if (!['INPUT', 'SELECT'].includes(e.target.tagName) && e.key.toLowerCase() === 'c') centerToOrigin(); });
-    document.getElementById('playerPanelToggle').addEventListener('click', e => { e.stopPropagation(); togglePlayerPanel(); });
-    document.addEventListener('click', e => { if (!document.getElementById('playerPanel').contains(e.target)) document.getElementById('playerPanelDropdown').classList.add('hidden'); });
+
+    document.addEventListener('keydown', e => {
+        if (!['INPUT', 'SELECT'].includes(e.target.tagName) && e.key.toLowerCase() === 'c') centerToOrigin();
+    });
+
+    document.getElementById('playerPanelToggle').addEventListener('click', e => {
+        e.stopPropagation();
+        togglePlayerPanel();
+    });
+
+    document.addEventListener('click', e => {
+        if (!document.getElementById('playerPanel').contains(e.target)) {
+            document.getElementById('playerPanelDropdown').classList.add('hidden');
+        }
+    });
+
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', updateAllEdgeIndicators);
         window.visualViewport.addEventListener('scroll', updateAllEdgeIndicators);
     }
 }
 
+// =====================================================================
+// INIT
+// =====================================================================
+
 document.addEventListener('DOMContentLoaded', async () => {
     await resolveLatestSha();
-    eventListener();
-    dimensionTypeListener();
+    initEventListeners();
+    initDimensionSelector(); // triggers first map load + player fetch
     setTileOutlinesEnabled(tileOutlinesEnabled);
     applyPlayerVisibility();
     startInterval();
