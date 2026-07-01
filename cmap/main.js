@@ -89,29 +89,11 @@ function cacheAvatar(playerName, url, type) {
 
 async function fetchBedrockHeadBase64(tag) {
     try {
-        const targetProfileUrl = `https://bedrockviewer.com/profile/${encodeURIComponent(tag)}/`;
-
-        const htmlRes = await fetch(targetProfileUrl);
-        if (!htmlRes.ok) return null;
-
-        const text = await htmlRes.text();
-
-        const headMatch = text.match(/const\s+face\s*=\s*["']([^"']+)["']/);
-        if (!headMatch || !headMatch[1]) return null;
-
-        const head = headMatch[1];
-        const headUrl = `https://bedrockviewer.com${head}`;
-
-        const res = await fetch(headUrl);
+        const res = await fetch(`/api/playerHeads?tag=${encodeURIComponent(tag)}`);
         if (!res.ok) return null;
 
-        const blob = await res.blob();
-        return await new Promise(resolve => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = () => resolve(null);
-            reader.readAsDataURL(blob);
-        });
+        const { base64 } = await res.json();
+        return base64;
     } catch {
         return null;
     }
