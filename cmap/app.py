@@ -31,6 +31,16 @@ conn.execute("""
         timestamp   INTEGER
     )
 """)
+conn.execute("""
+    CREATE TABLE IF NOT EXISTS coordinates_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        player_name TEXT,
+        x           INTEGER,
+        z           INTEGER,
+        dimension   TEXT,
+        timestamp   INTEGER
+    )
+""")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -75,15 +85,20 @@ async def receive_coordinates(request: Request):
     conn = sqlite3.connect(DB_PATH, timeout=15)
     cursor = conn.cursor()
     for entry in data:
+        values = (
+            entry.get("player_name"),
+            entry.get("x"),
+            entry.get("z"),
+            entry.get("dimension"),
+            entry.get("timestamp"),
+        )
         cursor.execute(
             "INSERT INTO coordinates (player_name, x, z, dimension, timestamp) VALUES (?, ?, ?, ?, ?)",
-            (
-                entry.get("player_name"),
-                entry.get("x"),
-                entry.get("z"),
-                entry.get("dimension"),
-                entry.get("timestamp"),
-            ),
+            values,
+        )
+        cursor.execute(
+            "INSERT INTO coordinates_log (player_name, x, z, dimension, timestamp) VALUES (?, ?, ?, ?, ?)",
+            values,
         )
     conn.commit()
     conn.close()

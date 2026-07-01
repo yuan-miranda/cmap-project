@@ -5,3 +5,4 @@ worlds/
 venv/
 .vercel
 .env*
+__pycache__/
