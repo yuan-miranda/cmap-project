@@ -87,13 +87,13 @@ function cacheAvatar(playerName, url, type) {
     localStorage.setItem('avatarCache', JSON.stringify(avatarCache));
 }
 
-async function fetchBedrockHeadBase64(tag) {
+async function fetchBedrockHeadUrl(tag) {
     try {
         const res = await fetch(`/api/playerHeads?tag=${encodeURIComponent(tag)}`);
         if (!res.ok) return null;
 
-        const { base64 } = await res.json();
-        return base64;
+        const { url } = await res.json();
+        return url;
     } catch {
         return null;
     }
@@ -109,8 +109,8 @@ async function fetchAvatarAsync(playerName) {
 
     try {
         if (isBedrock) {
-            const base64 = await fetchBedrockHeadBase64(lookupName);
-            cacheAvatar(playerName, base64 ?? javaUrl, base64 ? 'bedrock' : 'failed');
+            const bedrockUrl = await fetchBedrockHeadUrl(lookupName);
+            cacheAvatar(playerName, bedrockUrl ?? javaUrl, bedrockUrl ? 'bedrock' : 'failed');
         } else {
             const res = await fetch(javaUrl, { method: 'HEAD' });
             cacheAvatar(playerName, javaUrl, res.ok ? 'java' : 'failed');
