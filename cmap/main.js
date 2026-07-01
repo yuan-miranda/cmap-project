@@ -86,7 +86,7 @@ async function fetchBedrockHeadUrl(tag) {
         if (!res.ok) return null;
 
         const { url } = await res.json();
-        return url || null;
+        return url;
     } catch {
         return null;
     }
@@ -103,16 +103,13 @@ async function fetchAvatarAsync(playerName) {
     try {
         if (isBedrock) {
             const bedrockUrl = await fetchBedrockHeadUrl(lookupName);
-            if (bedrockUrl) {
-                document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = bedrockUrl));
-            }
+            cacheAvatar(playerName, bedrockUrl ?? javaUrl, bedrockUrl ? 'bedrock' : 'failed');
         } else {
-            document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = javaUrl));
+            const res = await fetch(javaUrl, { method: 'HEAD' });
+            cacheAvatar(playerName, javaUrl, res.ok ? 'java' : 'failed');
         }
     } catch {
-        if (!isBedrock) {
-            document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = javaUrl));
-        }
+        cacheAvatar(playerName, javaUrl, 'failed');
     }
 
     fetchingAvatars.delete(playerName);
@@ -122,6 +119,8 @@ async function fetchAvatarAsync(playerName) {
         if (key.startsWith(playerName + '|')) playerIconCache.delete(key);
     }
     if (playerMarkers[playerName]) refreshPlayerMarkerAppearance(playerName);
+    const newUrl = avatarCache[playerName]?.url;
+    if (newUrl) document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = newUrl));
 }
 
 function getPlayerAvatarUrl(playerName) {
