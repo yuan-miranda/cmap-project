@@ -39,6 +39,7 @@ const playerMarkers = {};
 const edgeIndicatorEls = {};
 const playerIconCache = new Map();
 const fetchingAvatars = new Set();
+const resolvedAvatarUrls = new Map();
 
 let playerPopupOutsideHandler = null;
 
@@ -103,13 +104,12 @@ async function fetchAvatarAsync(playerName) {
     try {
         if (isBedrock) {
             const bedrockUrl = await fetchBedrockHeadUrl(lookupName);
-            cacheAvatar(playerName, bedrockUrl ?? javaUrl, bedrockUrl ? 'bedrock' : 'failed');
+            if (bedrockUrl) resolvedAvatarUrls.set(playerName, bedrockUrl);
         } else {
-            const res = await fetch(javaUrl, { method: 'HEAD' });
-            cacheAvatar(playerName, javaUrl, res.ok ? 'java' : 'failed');
+            resolvedAvatarUrls.set(playerName, javaUrl);
         }
     } catch {
-        cacheAvatar(playerName, javaUrl, 'failed');
+        if (!isBedrock) resolvedAvatarUrls.set(playerName, javaUrl);
     }
 
     fetchingAvatars.delete(playerName);
@@ -119,17 +119,20 @@ async function fetchAvatarAsync(playerName) {
         if (key.startsWith(playerName + '|')) playerIconCache.delete(key);
     }
     if (playerMarkers[playerName]) refreshPlayerMarkerAppearance(playerName);
-    const newUrl = avatarCache[playerName]?.url;
+    const newUrl = resolvedAvatarUrls.get(playerName);
     if (newUrl) document.querySelectorAll(`img[alt="${playerName}"]`).forEach(img => (img.src = newUrl));
 }
 
 function getPlayerAvatarUrl(playerName) {
+    const lookupName = playerName.startsWith('.') ? playerName.slice(1) : playerName;
     if (playerName.startsWith('.')) {
+        const cached = resolvedAvatarUrls.get(playerName);
+        if (cached) return cached;
         fetchAvatarAsync(playerName);
         return 'images/Player.png';
     }
 
-    return `https://mc-heads.net/avatar/${encodeURIComponent(playerName)}/16`;
+    return `https://mc-heads.net/avatar/${encodeURIComponent(lookupName)}/16`;
 }
 
 function makeLeafletIcon(url, extraClass = '') {
