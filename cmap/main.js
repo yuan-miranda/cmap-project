@@ -668,6 +668,15 @@ function createMapContextMenu(e) {
     const close = () => menu.classList.add('hidden');
     document.getElementById('copyCoordinatesBtn').onclick = () => { navigator.clipboard.writeText(`${mc_x}, ${mc_z}`); close(); };
     document.getElementById('copyTileBtn').onclick = () => { navigator.clipboard.writeText(`${tileX} ${tileY}`); close(); };
+    document.getElementById('downloadDbBtn').onclick = () => {
+        const link = document.createElement('a');
+        link.href = '/api/coordinatesDb';
+        link.download = 'coordinates.db';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        close();
+    };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); close(); };

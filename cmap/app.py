@@ -1,6 +1,7 @@
 import subprocess
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 import sqlite3
 import json
 import os
@@ -77,6 +78,15 @@ def get_players():
 @app.get("/tiles/players.json")
 def get_players_json():
     return load_committed_players()
+
+
+@app.get("/api/coordinates.db")
+def download_coordinates_db():
+    return FileResponse(
+        DB_PATH,
+        filename="coordinates.db",
+        media_type="application/octet-stream",
+    )
 
 
 @app.post("/api/coordinates")
