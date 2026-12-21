@@ -189,6 +189,20 @@ def add_pin(body: dict):
     return {"id": cursor.lastrowid, "name": name, "x": x, "z": z}
 
 
+@app.post("/api/pins/delete")
+def delete_pin(body: dict):
+    check_password(body)
+    try:
+        pin_id = int(body["id"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Bad pin")
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        conn.execute("DELETE FROM pins WHERE id = ? AND server = ?", (pin_id, clean_name(body.get("server"))))
+    conn.close()
+    return {"status": "deleted", "id": pin_id}
+
+
 @app.post("/api/delete-map")
 def delete_map(body: dict):
     check_password(body)

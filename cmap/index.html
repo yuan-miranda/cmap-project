@@ -128,17 +128,24 @@
                 Visit
             </span>
         </button>
+        <div class="ctx-divider" id="previewDeleteDivider"></div>
+        <button type="button" id="previewDeleteBtn" class="ctx-danger">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                Delete Pin
+            </span>
+        </button>
     </div>
 
     <dialog class="delete-dialog" id="pinDialog">
         <form id="pinForm">
-            <p>Add a 3D pin at <b id="pinCoords"></b></p>
+            <p id="pinTitle"></p>
             <input type="text" id="pinName" placeholder="Name" maxlength="60" autocomplete="off" required>
             <input type="password" id="pinPassword" placeholder="Password" autocomplete="off">
             <p class="delete-status" id="pinStatus"></p>
             <div class="delete-actions">
                 <button type="button" id="pinCancel">Cancel</button>
-                <button type="submit">Add</button>
+                <button type="submit" id="pinSubmit">Add</button>
             </div>
         </form>
     </dialog>

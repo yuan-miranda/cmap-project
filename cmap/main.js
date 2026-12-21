@@ -229,21 +229,27 @@ function pin3dIcon() {
     return L.divIcon({ className: 'map-icon pin-3d', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
 }
 
-function pinToBuild({ name, x, z }) {
-    return { map: 'stier', name, x, z, distance: 400 };
+function pinToBuild({ id, name, x, z }) {
+    return { id, map: 'stier', name, x, z, distance: 400 };
 }
 
 // The pinning password, kept only in this page: a reload or closing the tab forgets it
 let pinPassword = '';
 
-/** Asks for a name (and the password, unless it was already typed) and pins that spot. */
-function openPinDialog(x, z) {
+/**
+ * The pin dialog, used to add and to delete. It asks for the password unless it was already typed.
+ * send(password, name) returns the fetch response; onDone gets the parsed answer.
+ */
+function openPinDialog({ title, button, askName, busy, failed, send, onDone }) {
     const dialog = document.getElementById('pinDialog');
     const nameInput = document.getElementById('pinName');
     const passwordInput = document.getElementById('pinPassword');
     const status = document.getElementById('pinStatus');
-    document.getElementById('pinCoords').textContent = `${x}, ${z}`;
+    document.getElementById('pinTitle').textContent = title;
+    document.getElementById('pinSubmit').textContent = button;
     nameInput.value = '';
+    nameInput.required = askName;
+    nameInput.style.display = askName ? '' : 'none';
     passwordInput.value = '';
     passwordInput.required = !pinPassword;
     passwordInput.style.display = pinPassword ? 'none' : '';
@@ -252,13 +258,9 @@ function openPinDialog(x, z) {
     document.getElementById('pinForm').onsubmit = async (event) => {
         event.preventDefault();
         const password = pinPassword || passwordInput.value;
-        status.textContent = 'Adding...';
+        status.textContent = busy;
         try {
-            const res = await fetch('/api/pins', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ server: getCurrentServer(), password, name: nameInput.value, x, z }),
-            });
+            const res = await send(password, nameInput.value);
             if (!res.ok) {
                 if (res.status === 403) {
                     pinPassword = '';
@@ -266,11 +268,11 @@ function openPinDialog(x, z) {
                     passwordInput.required = true;
                     passwordInput.value = '';
                 }
-                status.textContent = res.status === 403 ? 'Wrong password' : 'Could not add the pin';
+                status.textContent = res.status === 403 ? 'Wrong password' : failed;
                 return;
             }
             pinPassword = password;
-            addBuildPin(pinToBuild(await res.json()), pin3dIcon(), map);
+            onDone(await res.json());
             dialog.close();
         } catch {
             status.textContent = 'Could not reach the server';
@@ -279,16 +281,36 @@ function openPinDialog(x, z) {
     dialog.showModal();
 }
 
+function postPins(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+function openAddPinDialog(x, z) {
+    openPinDialog({
+        title: `Add a 3D pin at ${x}, ${z}`, button: 'Add', askName: true, busy: 'Adding...', failed: 'Could not add the pin',
+        send: (password, name) => postPins('/api/pins', { server: getCurrentServer(), password, name, x, z }),
+        onDone: (pin) => addBuildPin(pinToBuild(pin), pin3dIcon(), map),
+    });
+}
+
+function openDeletePinDialog(build, marker) {
+    openPinDialog({
+        title: `Delete the pin "${build.name}"?`, button: 'Delete', askName: false, busy: 'Deleting...', failed: 'Could not delete the pin',
+        send: (password) => postPins('/api/pins/delete', { server: getCurrentServer(), password, id: build.id }),
+        onDone: () => marker.remove(),
+    });
+}
+
 /** A dot that opens a preview of the build where you click it, like the right-click menu. */
 function addBuildPin(build, icon, target) {
-    L.marker([CENTER.y - build.z, CENTER.x + build.x], { icon, title: build.name })
-        .on('click', ({ originalEvent }) => openBuildPreview(build, originalEvent.clientX, originalEvent.clientY))
+    const marker = L.marker([CENTER.y - build.z, CENTER.x + build.x], { icon, title: build.name })
+        .on('click', ({ originalEvent }) => openBuildPreview(build, originalEvent.clientX, originalEvent.clientY, marker))
         .addTo(target);
 }
 
 let closeBuildPreview = () => { };
 
-function openBuildPreview({ map: id, name, x, z, distance }, left, top) {
+function openBuildPreview({ id: pinId, map: id, name, x, z, distance }, left, top, marker) {
     closeBuildPreview();
     closePlayerPopup();
     document.getElementById('contextMenu').classList.add('hidden');
@@ -319,6 +341,10 @@ function openBuildPreview({ map: id, name, x, z, distance }, left, top) {
         closeBuildPreview = () => { };
     };
     document.getElementById('previewVisitBtn').onclick = () => { window.open(url, '_blank', 'noopener'); closeBuildPreview(); };
+    // only pins saved on the server can be deleted; the ones in BUILDS_3D are in the code
+    const deleteBtn = document.getElementById('previewDeleteBtn');
+    deleteBtn.style.display = document.getElementById('previewDeleteDivider').style.display = pinId ? '' : 'none';
+    deleteBtn.onclick = () => { closeBuildPreview(); openDeletePinDialog({ id: pinId, name }, marker); };
     document.addEventListener('pointerdown', outside, true);
     target.on('zoomstart', closeBuildPreview);
     positionFloatingElement(menu, left, top);
@@ -1069,7 +1095,7 @@ function createMapContextMenu(e) {
     };
     const pinBtn = document.getElementById('addPinBtn');
     pinBtn.style.display = getCurrentServer() === 'stier-v1' && getCurrentDimension() === 'overworld' ? '' : 'none';
-    pinBtn.onclick = () => { close(); openPinDialog(mc_x, mc_z); };
+    pinBtn.onclick = () => { close(); openAddPinDialog(mc_x, mc_z); };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
