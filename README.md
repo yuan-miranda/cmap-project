@@ -72,7 +72,7 @@ Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/`
 
 The tiles repo holds:
 
-- `<dimension>/tile_<x>_<z>.png`: 512×512 heatmap tiles, 16 shades from light gray to dark gray
+- `<dimension>/tile_<x>_<z>.png`: 512×512 heatmap tiles, 16 shades from light gray to black
 - `players.json`: each player's last position
 - `logs/<dimension>/<UTC date>.csv`: every recorded position (`timestamp,player_name,x,z`)
 

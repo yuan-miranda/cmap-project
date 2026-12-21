@@ -11,8 +11,8 @@ from servers import clean_name, prefix
 DB_PATH = "coordinates.db"
 TILE_SIZE = 512
 
-# 16 shades, from light gray (220) down to dark gray (70) in steps of 10
-HEATMAP_SCALES = [(v, v, v, 255) for v in range(220, 69, -10)]
+# 16 shades from light gray (235) to black (0). The curve keeps early visits light and darkens faster near the end.
+HEATMAP_SCALES = [(v, v, v, 255) for v in (round(235 * (1 - (i / 15) ** 1.6)) for i in range(16))]
 
 
 def get_darker_color(current_rgba):
