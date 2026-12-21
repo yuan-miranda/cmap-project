@@ -351,7 +351,7 @@ function setCoordinateDisplay(mc_x, mc_z) {
 }
 
 function setCoordinateDisplayFromLatLng({ lng, lat }) {
-    setCoordinateDisplay(Math.floor(lng - CENTER.x), -Math.floor(lat - CENTER.y));
+    setCoordinateDisplay(Math.floor(lng - CENTER.x), Math.floor(CENTER.y - lat));
 }
 
 function syncCoordinateDisplayToFollowed() {
@@ -562,7 +562,7 @@ async function updatePlayerMarkers() {
     const data = await fetchPlayerData();
     if (!data) return;
     for (const { player_name, x, z, dimension, online, last_seen } of data) {
-        updateOrAddPlayerMarker(player_name, dimension, x + CENTER.x, -z + CENTER.y, x, z, online, last_seen);
+        updateOrAddPlayerMarker(player_name, dimension, x + 0.5 + CENTER.x, CENTER.y - z - 0.5, x, z, online, last_seen); // +0.5: middle of the block
     }
     syncFollowedPlayerView(true);
     updatePlayerPanel();
@@ -737,7 +737,7 @@ function createMapContextMenu(e) {
 
     const latlng = map?.mouseEventToLatLng(e);
     const mc_x = Math.floor((latlng?.lng ?? CENTER.x) - CENTER.x);
-    const mc_z = -Math.floor((latlng?.lat ?? CENTER.y) - CENTER.y);
+    const mc_z = Math.floor(CENTER.y - (latlng?.lat ?? CENTER.y));
     const tileX = Math.floor(mc_x / TILE_SIZE);
     const tileY = Math.floor(mc_z / TILE_SIZE);
     const menu = document.getElementById('contextMenu');
