@@ -200,16 +200,11 @@ function makePlayerIcon(playerName, { online = true, followed = false } = {}) {
 
 const compassIcon = makeLeafletIcon('images/Compass.png');
 
-// Builds saved from STIER v1 that can be viewed in 3D, each rendered as its own map
-const BUILDS_3D = [
-    { map: 'castle', name: 'Castle compound', x: 750, z: 1300, distance: 450 },
-    { map: 'town', name: 'Main town', x: 240, z: -1460, distance: 500 },
-    { map: 'west', name: 'West island', x: -816, z: -1600, distance: 320 },
-    { map: 'south', name: 'South islands', x: -500, z: -1260, distance: 300 },
-    { map: 'north', name: 'North fortress', x: -480, z: -4128, distance: 260 },
-    { map: 'cherry', name: 'Cherry grove village', x: 1130, z: 1470, distance: 520 },
-    { map: 'hilltop', name: 'Hilltop halls', x: 1590, z: 1660, distance: 160 },
-];
+// Pins on STIER v1 that open the 3D map (served at /3d/, a single BlueMap map called "stier").
+// Add an entry to pin a base, for example:
+//   { map: 'stier', name: 'Main town', x: 240, z: -1460, distance: 500 },
+// x and z are block coordinates; distance is how far the camera starts from them.
+const BUILDS_3D = [];
 
 /** Pins the saved builds on STIER v1, once the 3D render is on the server. */
 async function add3dPins() {
