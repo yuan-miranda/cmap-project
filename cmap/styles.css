@@ -71,11 +71,6 @@ body {
     border-left: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-/* minimum widths stop the box from jumping as the numbers change */
-.readout-pos { min-width: 13ch; }
-.readout-tile { min-width: 8ch; }
-.readout-zoom { min-width: 4ch; }
-
 #serverName,
 #dimensionType {
     font-size: 12px;
