@@ -32,7 +32,7 @@ To update: `git -C cmap-project pull && bash cmap-project/setup.sh`
 2. Build with JDK 25: `cd cmap-fabric` then `./gradlew build` (`.\gradlew.bat build` on Windows).
 3. Copy `cmap-fabric/build/libs/cmap-fabric-1.0.0.jar` and Fabric API into the Minecraft server's `mods` folder.
 
-Built for Minecraft 26.2.
+Built for Minecraft 26.3.
 
 ## Data
 
