@@ -791,6 +791,12 @@ function createMapContextMenu(e) {
     };
     document.getElementById('deleteMapBtn').querySelector('.ctx-value').textContent = getCurrentServer();
     document.getElementById('deleteMapBtn').onclick = () => { close(); openDeleteDialog(); };
+    const solidBtn = document.getElementById('solidTrailsBtn');
+    solidBtn.querySelector('.ctx-value').textContent = document.body.classList.contains('solid-trails') ? 'On' : 'Off';
+    solidBtn.onclick = () => {
+        localStorage.setItem('solidTrails', String(document.body.classList.toggle('solid-trails')));
+        close();
+    };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
@@ -882,6 +888,7 @@ function initEventListeners() {
 
 document.addEventListener('DOMContentLoaded', async () => {
     await initServerSelector();
+    document.body.classList.toggle('solid-trails', localStorage.getItem('solidTrails') === 'true');
     initEventListeners();
     initDimensionSelector(); // triggers first map load + player fetch
     setTileOutlinesEnabled(tileOutlinesEnabled);

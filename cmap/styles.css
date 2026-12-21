@@ -449,3 +449,9 @@ img {
 .delete-dialog button { cursor: pointer; }
 .delete-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .delete-status:empty { display: none; }
+
+/* Solid Black: drawn pixels turn black whatever their shade; empty ones stay transparent */
+.solid-trails img[data-tile],
+.solid-trails img.leaflet-image-layer {
+    filter: brightness(0);
+}
