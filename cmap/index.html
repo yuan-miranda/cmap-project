@@ -110,6 +110,20 @@
         </button>
     </div>
 
+    <!-- preview of a saved STIER v1 build -->
+    <div class="context-menu preview-3d hidden" id="previewMenu">
+        <div class="preview-name" id="previewName"></div>
+        <div class="ctx-divider"></div>
+        <div class="preview-frame" id="previewFrame"></div>
+        <div class="ctx-divider"></div>
+        <button type="button" id="previewVisitBtn">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg>
+                Visit
+            </span>
+        </button>
+    </div>
+
     <dialog class="delete-dialog" id="deleteDialog">
         <form id="deleteForm">
             <p>Delete the map of <b id="deleteName"></b>? All dimensions are removed. This cannot be undone.</p>

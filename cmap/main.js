@@ -225,15 +225,27 @@ async function add3dPins() {
     for (const build of BUILDS_3D) addBuildPin(build, icon, target);
 }
 
-/** A dot that opens a small preview of the build, with a button to the full 3D view. */
-function addBuildPin({ map: id, name, x, z, distance }, icon, target) {
+/** A dot that opens a preview of the build where you click it, like the right-click menu. */
+function addBuildPin(build, icon, target) {
+    L.marker([CENTER.y - build.z, CENTER.x + build.x], { icon, title: build.name })
+        .on('click', ({ originalEvent }) => openBuildPreview(build, originalEvent.clientX, originalEvent.clientY))
+        .addTo(target);
+}
+
+let closeBuildPreview = () => { };
+
+function openBuildPreview({ map: id, name, x, z, distance }, left, top) {
+    closeBuildPreview();
+    closePlayerPopup();
+    document.getElementById('contextMenu').classList.add('hidden');
+
     const url = `/3d/#${id}:${x}:80:${z}:${distance}:0:0.9:0:0:perspective`;
-    const content = document.createElement('div');
-    content.className = 'preview-3d';
-    const title = document.createElement('strong');
-    title.textContent = name;
+    const menu = document.getElementById('previewMenu');
+    document.getElementById('previewName').textContent = name;
+    // a new frame each time: changing the address of an old one would add to the browser history
     const frame = document.createElement('iframe');
     frame.title = `${name} preview`;
+    frame.src = url;
     // only the picture: hide the viewer's toolbars
     frame.addEventListener('load', () => {
         const style = frame.contentDocument?.createElement('style');
@@ -241,18 +253,21 @@ function addBuildPin({ map: id, name, x, z, distance }, icon, target) {
         style.textContent = '.control-bar, #zoom-buttons, .side-menu { display: none !important; }';
         frame.contentDocument.head.append(style);
     });
-    const visit = document.createElement('button');
-    visit.type = 'button';
-    visit.textContent = 'Visit';
-    visit.onclick = () => window.open(url, '_blank', 'noopener');
-    content.append(title, frame, visit);
+    document.getElementById('previewFrame').replaceChildren(frame);
 
-    L.marker([CENTER.y - z, CENTER.x + x], { icon, title: name })
-        .bindPopup(content, { minWidth: 240, maxWidth: 240 })
-        // loaded only while open, so closed previews cost nothing
-        .on('popupopen', () => { frame.src = url; })
-        .on('popupclose', () => { frame.src = 'about:blank'; })
-        .addTo(target);
+    const target = map;
+    const outside = (e) => { if (!menu.contains(e.target)) closeBuildPreview(); };
+    closeBuildPreview = () => {
+        menu.classList.add('hidden');
+        document.getElementById('previewFrame').replaceChildren(); // stops the viewer
+        document.removeEventListener('pointerdown', outside, true);
+        target.off('zoomstart', closeBuildPreview);
+        closeBuildPreview = () => { };
+    };
+    document.getElementById('previewVisitBtn').onclick = () => { window.open(url, '_blank', 'noopener'); closeBuildPreview(); };
+    document.addEventListener('pointerdown', outside, true);
+    target.on('zoomstart', closeBuildPreview);
+    positionFloatingElement(menu, left, top);
 }
 
 // =====================================================================
@@ -960,6 +975,7 @@ function openDeleteDialog() {
 
 function createMapContextMenu(e) {
     e.preventDefault();
+    closeBuildPreview();
     closePlayerPopup();
 
     const latlng = map?.mouseEventToLatLng(e);
