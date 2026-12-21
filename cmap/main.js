@@ -275,6 +275,9 @@ function createMapInstance() {
         updateAllEdgeIndicators();
     });
     map.on('move zoom', updateAllEdgeIndicators);
+    const showZoom = () => { document.getElementById('zoomDisplay').textContent = `zoom: ${map.getZoom()}`; };
+    map.on('zoomend', showZoom);
+    showZoom();
 }
 
 function setCoordinateDisplay(mc_x, mc_z) {
