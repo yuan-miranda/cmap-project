@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 import sqlite3
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 import uvicorn
@@ -58,6 +59,19 @@ def get_sha():
         return {"sha": result.strip()}
     except Exception:
         return {"sha": "main"}
+
+
+@app.get("/api/tiles/{dimension}")
+def list_tiles(dimension: str):
+    """[x, z] of every tile that exists, so the zoomed-out page only requests those."""
+    if dimension not in ("overworld", "nether", "the_end"):
+        raise HTTPException(status_code=404, detail="Unknown dimension")
+    try:
+        names = os.listdir(os.path.join(TILES_DIR, dimension))
+    except FileNotFoundError:
+        return []
+    matches = (re.fullmatch(r"tile_(-?\d+)_(-?\d+)\.png", name) for name in names)
+    return [[int(m[1]), int(m[2])] for m in matches if m]
 
 
 @app.get("/api/config")

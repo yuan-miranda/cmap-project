@@ -8,7 +8,8 @@ let GITHUB_REPO = 'tiles01';
 const GITHUB_BRANCH = 'main';
 
 const TILE_SIZE = 512;
-const MIN_ZOOM = -3; // each step below 0 halves the scale
+const MIN_ZOOM = -6; // each step below 0 halves the scale
+const MAX_ZOOM = 6;
 const RESOLUTION = 131072;
 const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
@@ -201,7 +202,7 @@ const HeatmapTileLayer = L.GridLayer.extend({
         tileSize: TILE_SIZE,
         dimension: 'overworld',
         className: 'heatmap-grid',
-        minZoom: MIN_ZOOM,
+        minZoom: 0, // below this the overview overlays take over
         minNativeZoom: 0,
         maxNativeZoom: 0,
     },
@@ -229,6 +230,44 @@ function addTileLayer(dimension) {
     if (tileLayer) map.removeLayer(tileLayer);
     tileLayer = new HeatmapTileLayer({ dimension }).addTo(map);
     applyTileOutlineState();
+    updateOverview();
+}
+
+// Zoomed out past 0, a grid would request thousands of empty tiles. Instead, place
+// only the tiles that exist, scaled down by the browser. No extra copies are stored.
+const overviewOverlays = new Map();
+
+async function updateOverview() {
+    const target = map, dimension = getCurrentDimension(), base = tileBaseUrl;
+    let tiles = [];
+    if (target.getZoom() < 0) {
+        try {
+            const res = await fetch(`/api/tiles/${dimension}`);
+            if (!res.ok) return;
+            tiles = await res.json();
+        } catch { return; }
+    }
+    // Skip if the map, dimension or tile version changed while waiting
+    if (target !== map || dimension !== getCurrentDimension() || base !== tileBaseUrl) return;
+    if (target.getZoom() >= 0) tiles = [];
+
+    const wanted = new Set();
+    for (const [x, z] of tiles) {
+        const key = `${dimension}/tile_${x}_${z}.png`;
+        const url = `${base}/${key}`;
+        wanted.add(key);
+        const existing = overviewOverlays.get(key);
+        if (existing) {
+            if (existing._url !== url) existing.setUrl(url);
+            continue;
+        }
+        const west = CENTER.x + x * TILE_SIZE, north = CENTER.y - z * TILE_SIZE;
+        const bounds = [[north - TILE_SIZE, west], [north, west + TILE_SIZE]];
+        overviewOverlays.set(key, L.imageOverlay(url, bounds).addTo(target));
+    }
+    for (const [key, overlay] of overviewOverlays) {
+        if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
+    }
 }
 
 function applyTileOutlineState() {
@@ -258,7 +297,7 @@ function createMapInstance() {
 
     map = L.map('map', {
         crs: L.CRS.Simple,
-        minZoom: MIN_ZOOM, maxZoom: 4,
+        minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
         zoomSnap: 1, zoomDelta: 1,
         zoomControl: false,
         maxBounds: [[0, RESOLUTION], [-RESOLUTION, 0]],
@@ -277,6 +316,8 @@ function createMapInstance() {
     map.on('move zoom', updateAllEdgeIndicators);
     const showZoom = () => { document.getElementById('zoomDisplay').textContent = `zoom: ${map.getZoom()}`; };
     map.on('zoomend', showZoom);
+    overviewOverlays.clear(); // any old ones belonged to the previous map
+    map.on('zoomend', updateOverview);
     showZoom();
 }
 
