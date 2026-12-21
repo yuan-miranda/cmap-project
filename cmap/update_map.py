@@ -1,3 +1,4 @@
+import csv
 import sqlite3
 import math
 import os
@@ -30,6 +31,28 @@ def get_darker_color(current_rgba):
         if current_rgb == HEATMAP_SCALES[i][:3]:
             return HEATMAP_SCALES[i + 1]
     return HEATMAP_SCALES[-1]
+
+
+def append_coordinate_logs(rows):
+    """Appends positions to tiles/logs/<dimension>/<UTC date>.csv. Returns the repo paths changed."""
+    grouped = {}
+    for _, player_name, x, z, dimension, timestamp in rows:
+        day = time.strftime("%Y-%m-%d", time.gmtime(timestamp or 0))
+        grouped.setdefault((dimension, day), []).append((timestamp, player_name, x, z))
+
+    paths = []
+    for (dimension, day), entries in grouped.items():
+        path = f"logs/{dimension}/{day}.csv"
+        full_path = f"tiles/{path}"
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        is_new = not os.path.exists(full_path)
+        with open(full_path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            if is_new:
+                writer.writerow(("timestamp", "player_name", "x", "z"))
+            writer.writerows(entries)
+        paths.append(path)
+    return paths
 
 
 def update_heatmap_tiles():
@@ -110,6 +133,7 @@ def update_heatmap_tiles():
         json.dump(list(player_data.values()), f, indent=4)
 
     git_updated_tiles.add("players.json")
+    git_updated_tiles.update(append_coordinate_logs(rows))
 
     cursor.execute(
         f"DELETE FROM coordinates WHERE rowid IN ({','.join(map(str, mapped_row_ids))})"
