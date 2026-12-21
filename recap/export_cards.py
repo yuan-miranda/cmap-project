@@ -80,6 +80,12 @@ def main():
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
             for file in glob.glob(os.path.join(folder, SERVER, "*.json")):
                 out.write(file, f"{SERVER}/{os.path.basename(file)}")
+            # the recap page's data, made by build.py
+            recap = os.path.join(HERE, "data.js")
+            if os.path.exists(recap):
+                out.write(recap, f"{SERVER}/recap-data.js")
+            else:
+                print("No data.js: run build.py first to include the recap page.")
     print(f"{made} of {len(on_map)} map players have a card: {target}")
 
 

@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import hmac
 import inventory
@@ -15,6 +16,7 @@ import uvicorn
 from servers import ARCHIVES, DEFAULT, clean_name, prefix
 
 app = FastAPI()
+app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 app.add_middleware(
     CORSMiddleware,
@@ -261,6 +263,29 @@ app.mount("/images", StaticFiles(directory=os.path.join(BASE_DIR, "images")), na
 
 # Item pictures made by get_textures.py
 app.mount("/textures", StaticFiles(directory=os.path.join(BASE_DIR, "textures"), check_dir=False), name="textures")
+
+
+# The STIER v1 recap: the page is in ../recap, its data is uploaded with the player cards
+RECAP_PAGE = os.path.join(BASE_DIR, "..", "recap", "index.html")
+RECAP_DATA = os.path.join(inventory.FOLDER, "stier-v1", "recap-data.js")
+app.mount("/recap/textures", StaticFiles(directory=os.path.join(BASE_DIR, "textures"), check_dir=False), name="recap-textures")
+
+
+@app.get("/recap")
+def recap_redirect():
+    return RedirectResponse("/recap/")  # the slash makes the page's relative links work
+
+
+@app.get("/recap/")
+def recap_page():
+    return FileResponse(RECAP_PAGE, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/recap/data.js")
+def recap_data():
+    if not os.path.isfile(RECAP_DATA):
+        raise HTTPException(status_code=404, detail="Recap data not uploaded")
+    return FileResponse(RECAP_DATA, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/")

@@ -73,7 +73,10 @@ async function initServerSelector() {
     select.replaceChildren(...servers.map(name => new Option(ARCHIVE_LABELS[name] ?? name, name)));
     select.value = getCurrentServer();
     select.hidden = servers.length < 2;
+    const showRecapButton = () => { document.getElementById('recapBtn').hidden = select.value !== 'stier-v1'; };
+    showRecapButton();
     select.addEventListener('change', () => {
+        showRecapButton();
         localStorage.setItem('serverName', select.value);
         document.getElementById('dimensionType').dispatchEvent(new Event('change')); // rebuilds the map
     });
