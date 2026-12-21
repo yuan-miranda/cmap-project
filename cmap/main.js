@@ -285,25 +285,38 @@ function updateOverview() {
         if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
     }
 }
-// The tile grid outlines only the tiles that exist, at every zoom
+// Lines around the tiles that exist. Grid on: a box per tile. Grid off: only the outer border.
 let tileGridLayer = null;
 let tileGridKeys = '';
 
 function applyTileOutlineState() {
     if (!map) return;
     const root = `${getServerPrefix()}${getCurrentDimension()}/`;
-    const keys = tileOutlinesEnabled ? [...tileVersions.keys()].filter(key => key.startsWith(root)).sort() : [];
-    // nothing to redraw if the same tiles are already outlined on this map
-    if (tileGridLayer && map.hasLayer(tileGridLayer) && keys.join() === tileGridKeys) return;
+    const keys = [...tileVersions.keys()].filter(key => key.startsWith(root)).sort();
+    const state = `${tileOutlinesEnabled}|${keys.join()}`;
+    // nothing to redraw if the same lines are already on this map
+    if (tileGridLayer && map.hasLayer(tileGridLayer) && state === tileGridKeys) return;
+
+    const tiles = keys.map(key => key.match(/tile_(-?\d+)_(-?\d+)\.png$/).slice(1).map(Number));
+    const exists = new Set(tiles.map(([x, z]) => `${x},${z}`));
+    const lines = [];
+    for (const [x, z] of tiles) {
+        const west = CENTER.x + x * TILE_SIZE, east = west + TILE_SIZE;
+        const north = CENTER.y - z * TILE_SIZE, south = north - TILE_SIZE;
+        const sides = [
+            [[[north, west], [north, east]], `${x},${z - 1}`],
+            [[[south, west], [south, east]], `${x},${z + 1}`],
+            [[[north, west], [south, west]], `${x - 1},${z}`],
+            [[[north, east], [south, east]], `${x + 1},${z}`],
+        ];
+        for (const [line, neighbour] of sides) {
+            if (tileOutlinesEnabled || !exists.has(neighbour)) lines.push(line);
+        }
+    }
 
     tileGridLayer?.remove();
-    tileGridKeys = keys.join();
-    tileGridLayer = L.layerGroup(keys.map(key => {
-        const [, x, z] = key.match(/tile_(-?\d+)_(-?\d+)\.png$/).map(Number);
-        const west = CENTER.x + x * TILE_SIZE, north = CENTER.y - z * TILE_SIZE;
-        const bounds = [[north - TILE_SIZE, west], [north, west + TILE_SIZE]];
-        return L.rectangle(bounds, { interactive: false, fill: false, color: '#000', opacity: 0.25, weight: 1 });
-    })).addTo(map);
+    tileGridKeys = state;
+    tileGridLayer = L.polyline(lines, { interactive: false, color: '#000', opacity: 0.25, weight: 1 }).addTo(map);
 }
 
 function setTileOutlinesEnabled(enabled) {
