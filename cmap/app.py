@@ -2,7 +2,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+import hmac
 import sqlite3
+import time
 import json
 import os
 import re
@@ -49,6 +51,8 @@ conn.execute("""
 for table in ("coordinates", "coordinates_log"):
     if "server" not in [column[1] for column in conn.execute(f"PRAGMA table_info({table})")]:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN server TEXT DEFAULT 'default'")
+# Maps waiting to be deleted; runner.py does it, so deleting never collides with drawing
+conn.execute("CREATE TABLE IF NOT EXISTS deletions (server TEXT PRIMARY KEY)")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -109,6 +113,31 @@ def get_tile(path: str):
         raise HTTPException(status_code=404, detail="No such tile")
     # The page adds ?v=<version>, so a given URL never changes content
     return FileResponse(full_path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+# Password for deleting a map. Put your own in /etc/cmap-secret; the default is public.
+SECRET_FILE = "/etc/cmap-secret"
+
+
+def read_secret():
+    try:
+        with open(SECRET_FILE, "r", encoding="utf-8") as file:
+            return file.read().strip() or "qqqq"
+    except FileNotFoundError:
+        return "qqqq"
+
+
+@app.post("/api/delete-map")
+def delete_map(body: dict):
+    if not hmac.compare_digest(str(body.get("password", "")).encode(), read_secret().encode()):
+        time.sleep(1)  # slows down guessing
+        raise HTTPException(status_code=403, detail="Wrong password")
+    server = clean_name(body.get("server"))
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO deletions (server) VALUES (?)", (server,))
+    conn.close()
+    return {"status": "queued", "server": server}
 
 
 @app.get("/api/coordinates.db")

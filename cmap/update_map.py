@@ -2,11 +2,12 @@ import csv
 import sqlite3
 import math
 import os
+import shutil
 import subprocess
 import json
 import time
 from PIL import Image
-from servers import clean_name, prefix
+from servers import DEFAULT, clean_name, prefix
 
 DB_PATH = "coordinates.db"
 TILE_SIZE = 512
@@ -98,6 +99,33 @@ def draw_server(server, rows):
 
     append_coordinate_logs(rows, root)
 
+def delete_map(server):
+    """Removes a server's tiles, players and CSV logs. coordinates_log in the database is kept."""
+    root = os.path.join("tiles", prefix(server))
+    if server != DEFAULT:
+        shutil.rmtree(root, ignore_errors=True)
+        return
+    # The default map shares the top folder with .git and other servers, so remove only its own parts
+    for name in ("overworld", "nether", "the_end", "logs"):
+        shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+    if os.path.exists(os.path.join(root, "players.json")):
+        os.remove(os.path.join(root, "players.json"))
+
+
+def process_deletions(conn):
+    try:
+        servers = [row[0] for row in conn.execute("SELECT server FROM deletions")]
+    except sqlite3.OperationalError:
+        return  # app.py has not created the table yet
+    for server in map(clean_name, servers):
+        delete_map(server)
+        with conn:
+            # drop positions not drawn yet, so they do not bring the map back
+            conn.execute("DELETE FROM coordinates WHERE server = ?", (server,))
+            conn.execute("DELETE FROM deletions WHERE server = ?", (server,))
+        print(f"Deleted map: {server}")
+
+
 def update_heatmap_tiles():
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -110,6 +138,8 @@ def update_heatmap_tiles():
     if not cursor.fetchone():
         conn.close()
         return
+
+    process_deletions(conn)
 
     cursor.execute(
         "SELECT rowid, player_name, x, z, dimension, timestamp, server FROM coordinates"
@@ -145,7 +175,7 @@ def push_tiles():
     try:
         if git("status", "--porcelain", "--", ".", ":!*.tmp").stdout:
             git("add", "-A", "--", ".", ":!*.tmp")
-            if git("commit", "--amend", "-m", "update map tiles", check=False).returncode:
+            if git("commit", "--amend", "--allow-empty", "-m", "update map tiles", check=False).returncode:
                 git("commit", "-m", "update map tiles")
         head = git("rev-parse", "HEAD").stdout
         pushed = git("rev-parse", "-q", "--verify", "origin/main", check=False).stdout

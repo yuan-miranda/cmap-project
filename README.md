@@ -84,6 +84,16 @@ A block gets one shade darker each time a position is recorded on it. Unvisited 
 
 Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 25, 0. The steps are small at first, so lightly walked areas stay light, and larger towards black. To change them, edit `HEATMAP_SCALES` in `cmap/update_map.py`. Blocks already drawn keep their color until visited again.
 
+## Delete a map
+
+Right-click the map and choose **Delete Map**. It removes the selected server's tiles, players and CSV logs in every dimension. The database keeps its history.
+
+The password is `qqqq` until you set your own on the server:
+
+```bash
+echo "your-password" > /etc/cmap-secret
+```
+
 ## Privacy and security
 
 - The tiles repo is public, so player names, positions and times are public.

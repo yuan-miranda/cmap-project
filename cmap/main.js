@@ -731,6 +731,36 @@ function openPlayerPopup(name, markerContainerPoint) {
 // CONTEXT MENU
 // =====================================================================
 
+function openDeleteDialog() {
+    const server = getCurrentServer();
+    const status = document.getElementById('deleteStatus');
+    document.getElementById('deleteName').textContent = server;
+    document.getElementById('deletePassword').value = '';
+    status.textContent = '';
+    document.getElementById('deleteCancel').onclick = () => document.getElementById('deleteDialog').close();
+    document.getElementById('deleteForm').onsubmit = async (event) => {
+        event.preventDefault();
+        status.textContent = 'Checking...';
+        try {
+            const res = await fetch('/api/delete-map', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ server, password: document.getElementById('deletePassword').value }),
+            });
+            if (!res.ok) {
+                status.textContent = res.status === 403 ? 'Wrong password' : 'Delete failed';
+                return;
+            }
+        } catch {
+            status.textContent = 'Could not reach the server';
+            return;
+        }
+        status.textContent = 'Deleting...';
+        setTimeout(() => location.reload(), 4000); // the runner deletes within a few seconds
+    };
+    document.getElementById('deleteDialog').showModal();
+}
+
 function createMapContextMenu(e) {
     e.preventDefault();
     closePlayerPopup();
@@ -759,6 +789,8 @@ function createMapContextMenu(e) {
         link.remove();
         close();
     };
+    document.getElementById('deleteMapBtn').querySelector('.ctx-value').textContent = getCurrentServer();
+    document.getElementById('deleteMapBtn').onclick = () => { close(); openDeleteDialog(); };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };

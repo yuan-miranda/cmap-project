@@ -66,10 +66,27 @@
             <span class="ctx-value">All</span>
         </button>
         <div class="ctx-divider"></div>
+        <button type="button" id="deleteMapBtn">
+            <span class="ctx-label">Delete Map</span>
+            <span class="ctx-value"></span>
+        </button>
+        <div class="ctx-divider"></div>
         <button type="button" id="githubBtn">
             <span class="ctx-label">GitHub</span>
         </button>
     </div>
+
+    <dialog class="delete-dialog" id="deleteDialog">
+        <form id="deleteForm">
+            <p>Delete the map of <b id="deleteName"></b>? All dimensions are removed. This cannot be undone.</p>
+            <input type="password" id="deletePassword" placeholder="Password" autocomplete="off" required>
+            <p class="delete-status" id="deleteStatus"></p>
+            <div class="delete-actions">
+                <button type="button" id="deleteCancel">Cancel</button>
+                <button type="submit">Delete</button>
+            </div>
+        </form>
+    </dialog>
 
     <div class="player-popup hidden" id="playerPopup">
         <div class="player-popup-header">

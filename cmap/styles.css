@@ -432,3 +432,20 @@ img {
     margin-left: calc(var(--icon-size, 16px) / -2) !important;
     margin-top: calc(var(--icon-size, 16px) / -2) !important;
 }
+
+.delete-dialog {
+    margin: auto;
+    width: 300px;
+    padding: 14px;
+    border: none;
+    border-radius: 6px;
+    background: rgba(30, 30, 30, 0.95);
+    color: #e8e8e8;
+    font-size: 13px;
+}
+
+.delete-dialog form { display: flex; flex-direction: column; gap: 10px; }
+.delete-dialog input, .delete-dialog button { font: inherit; padding: 6px 10px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.2); background: #1e1e1e; color: #fff; }
+.delete-dialog button { cursor: pointer; }
+.delete-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.delete-status:empty { display: none; }
