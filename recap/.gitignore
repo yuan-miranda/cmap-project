@@ -1,5 +1,6 @@
 # other people's data and Mojang's textures: keep them off GitHub
 data.js
+worth.yml
 textures/
 *cache*.json
 whitelist.json

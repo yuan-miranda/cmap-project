@@ -20,6 +20,7 @@
     .card { display: grid; grid-template-columns: 112px 1fr; align-content: start; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
     .who { width: 112px; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
     .head { width: 64px; height: 64px; image-rendering: pixelated; }
+    .wealth { margin-top: 2px; color: #6fe3e1; font-weight: 700; }
     .stats { align-self: stretch; margin-top: 6px; color: #aaa; font-size: 12px; line-height: 1.5; }
     .items { display: grid; grid-template-columns: repeat(9, 24px); gap: 2px; margin-bottom: 6px; }
     .slot { position: relative; width: 24px; height: 24px; background: #404040; display: flex; align-items: center; justify-content: center; }
@@ -35,6 +36,7 @@
     <input type="search" id="search" placeholder="Search name">
     <select id="sort">
         <option value="hours">Most played</option>
+        <option value="wealth">Richest</option>
         <option value="deaths">Most deaths</option>
         <option value="mined">Most mined</option>
         <option value="kills">Most kills</option>
@@ -121,6 +123,7 @@ function details(player) {
         ['Items crafted', number(player.crafted)],
         ['Jumps / sleeps', `${number(player.jumps)} / ${number(player.sleeps)}`],
         ['Trades / bred / fish', `${number(player.trades)} / ${number(player.bred)} / ${number(player.fish)}`],
+        ['Wealth (inv / echest)', `${number(player.wealthInv)} / ${number(player.wealthEnder)} diamonds`],
         ['Advancements', player.advancements],
         ['Since last death', `${player.alive} h played`],
         ['Last position', player.lastSeenAt],
@@ -134,7 +137,7 @@ function details(player) {
 function showTotals() {
     const sum = key => Math.round(window.RECAP.players.reduce((total, p) => total + p[key], 0));
     for (const [label, key] of [['hours played', 'hours'], ['blocks mined', 'mined'], ['mob kills', 'kills'],
-        ['player kills', 'pvp'], ['deaths', 'deaths'], ['km travelled', 'km'], ['jumps', 'jumps']]) {
+        ['player kills', 'pvp'], ['deaths', 'deaths'], ['km travelled', 'km'], ['jumps', 'jumps'], ['diamonds worth', 'wealth']]) {
         const item = el('span');
         item.append(el('b', '', number(sum(key))), ` ${label}`);
         $('totals').append(item);
@@ -151,7 +154,9 @@ function card(player) {
         `${player.mined} mined`, `${player.km} km`, `Level ${player.level}`]) {
         stats.append(el('div', '', line));
     }
-    who.append(head, el('strong', '', player.name ?? player.uuid.slice(0, 8)), stats);
+    const rich = el('div', 'wealth', `\u25C6 ${number(player.wealth)}`);
+    rich.title = `Worth in diamonds\nInventory and armor: ${number(player.wealthInv)}\nEnder chest: ${number(player.wealthEnder)}`;
+    who.append(head, el('strong', '', player.name ?? player.uuid.slice(0, 8)), rich, stats);
     who.title = player.uuid;
 
     const bag = el('div');

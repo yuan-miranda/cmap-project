@@ -5,6 +5,9 @@
 Names come from any usercache.json / whitelist.json / ops.json (or a .txt with one
 name per line) placed next to this script or given on the command line.
 Item pictures are taken from your own Minecraft client jar.
+
+Wealth uses worth.yml next to this script, from
+https://gist.github.com/queengooborg/92d08120f0d6d25175f6c7a30e3ccac7 (GPL-2.0).
 """
 import glob
 import gzip
@@ -81,6 +84,42 @@ def load_names(paths):
             if entry.get("uuid"):
                 names[entry["uuid"]] = name
     return names
+
+
+def load_prices():
+    """Item prices from worth.yml next to this script (an EssentialsX price list)."""
+    prices = {}
+    try:
+        with open(os.path.join(HERE, "worth.yml"), encoding="utf-8") as file:
+            for line in file:
+                key, separator, value = line.strip().rpartition(": ")
+                if separator and not key.startswith("#"):
+                    try:
+                        prices[key] = float(value)
+                    except ValueError:
+                        pass
+    except OSError:
+        print("No worth.yml here: wealth will show as 0. See README notes in build.py.")
+    return prices
+
+
+PRICES = load_prices()
+
+
+def stack_value(stack):
+    """Price of a stack, plus whatever a shulker box or bundle holds."""
+    key = stack.get("id", "").split(":")[-1].replace("_", "")
+    components = stack.get("components", {})
+    inside = [s.get("item", {}) for s in components.get("minecraft:container", [])]
+    inside += components.get("minecraft:bundle_contents", [])
+    # dyed boxes and bundles are not listed, so they count as the plain ones
+    plain = next((kind for kind in ("shulkerbox", "bundle") if key.endswith(kind)), key)
+    return PRICES.get(key, PRICES.get(plain, 0)) * stack.get("count", 1) + sum(map(stack_value, inside))
+
+
+def wealth(stacks):
+    """Total value counted in diamonds."""
+    return round(sum(map(stack_value, stacks)) / (PRICES.get("diamond") or 1), 1)
 
 
 def plain_text(value):
@@ -275,8 +314,12 @@ def main():
                 "inv": slots(inventory, used, 36),
                 "worn": [convert_item(worn[k], used) for k in ("head", "chest", "legs", "feet", "offhand")],
                 "ender": slots(data.get("EnderItems", []), used, 27),
+                "wealthInv": wealth(inventory + [s for s in worn.values() if s and "Slot" not in s]),
+                "wealthEnder": wealth(data.get("EnderItems", [])),
                 **read_stats(archive.read(stats_path) if stats_path in files else "{}"),
             })
+    for player in players:
+        player["wealth"] = round(player["wealthInv"] + player["wealthEnder"], 1)
     players.sort(key=lambda p: -p["hours"])
     recap = {"players": players, "textures": extract_textures(used)}
     with open(os.path.join(HERE, "data.js"), "w", encoding="utf-8") as out:
