@@ -813,12 +813,13 @@ async function showPopupInventory(name, point) {
     } catch { return; }
     if (popup.dataset.player !== name || popup.classList.contains('hidden')) return; // closed or replaced meanwhile
 
-    // armour and offhand, then the three inventory rows, then the hotbar
-    bag.append(inventoryGrid(snapshot.worn), inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
+    // the three inventory rows, then the hotbar
+    bag.append(inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
     const label = document.createElement('div');
     label.className = 'inv-label';
     label.textContent = `Ender chest (${snapshot.ender.filter(Boolean).length})`;
-    ender.append(label, inventoryGrid(snapshot.ender));
+    // armour and offhand sit under the ender chest, level with the hotbar
+    ender.append(label, inventoryGrid(snapshot.ender), inventoryGrid(snapshot.worn));
     popup.classList.add('with-items');
     positionFloatingElement(popup, point.x + 10, point.y);
 }
