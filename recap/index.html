@@ -9,6 +9,7 @@
     header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
     input, select, button { font: inherit; padding: 6px 10px; border-radius: 4px; border: 1px solid #444; background: #2b2b2b; color: #fff; }
     button { cursor: pointer; }
+    #reset { margin-left: auto; }
     button:disabled { opacity: 0.4; cursor: default; }
     #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
     .card { display: flex; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
@@ -35,10 +36,10 @@
         <option value="km">Farthest travelled</option>
         <option value="name">Name</option>
     </select>
-    <label><input type="checkbox" id="played" checked> Played 1 hour or more</label>
     <button id="prev">Previous</button>
     <span id="page"></span>
     <button id="next">Next</button>
+    <button id="reset">Reset</button>
 </header>
 <main id="grid"></main>
 
@@ -47,6 +48,15 @@
 const PAGE_SIZE = 60;
 const $ = id => document.getElementById(id);
 let page = 0;
+
+// the search, sort and page are remembered between visits
+const SAVE_KEY = 'recapView';
+try {
+    const saved = JSON.parse(localStorage.getItem(SAVE_KEY)) ?? {};
+    $('search').value = saved.search ?? '';
+    if ([...$('sort').options].some(o => o.value === saved.sort)) $('sort').value = saved.sort;
+    page = Number.isInteger(saved.page) && saved.page > 0 ? saved.page : 0;
+} catch { }
 
 // built with elements, never HTML strings: names and item names come from players
 function el(tag, className, text) {
@@ -111,7 +121,7 @@ function render() {
     const query = $('search').value.trim().toLowerCase();
     const sort = $('sort').value;
     const list = window.RECAP.players
-        .filter(p => (!$('played').checked || p.hours >= 1) && (!query || (p.name ?? p.uuid).toLowerCase().includes(query)))
+        .filter(p => (!query || (p.name ?? p.uuid).toLowerCase().includes(query)))
         .sort((a, b) => sort === 'name' ? (a.name ?? '~').localeCompare(b.name ?? '~') : b[sort] - a[sort]);
     const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
     page = Math.min(page, pages - 1);
@@ -119,11 +129,19 @@ function render() {
     $('page').textContent = `${list.length} players, page ${page + 1} of ${pages}`;
     $('prev').disabled = page === 0;
     $('next').disabled = page === pages - 1;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ search: $('search').value, sort, page }));
 }
 
-for (const id of ['search', 'sort', 'played']) $(id).addEventListener('input', () => { page = 0; render(); });
+for (const id of ['search', 'sort']) $(id).addEventListener('input', () => { page = 0; render(); });
 $('prev').addEventListener('click', () => { page--; render(); scrollTo(0, 0); });
 $('next').addEventListener('click', () => { page++; render(); scrollTo(0, 0); });
+$('reset').addEventListener('click', () => {
+    $('search').value = '';
+    $('sort').value = 'hours';
+    page = 0;
+    render();
+    scrollTo(0, 0);
+});
 render();
 </script>
 </body>
