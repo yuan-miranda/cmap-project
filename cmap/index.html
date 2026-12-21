@@ -43,40 +43,67 @@
 
     <div class="context-menu hidden" id="contextMenu">
         <button type="button" id="copyCoordinatesBtn">
-            <span class="ctx-label">Coordinates</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                Coordinates
+            </span>
             <span class="ctx-value"></span>
         </button>
         <button type="button" id="copyTileBtn">
-            <span class="ctx-label">Tile</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/></svg>
+                Tile
+            </span>
             <span class="ctx-value"></span>
-        </button>
-        <button type="button" id="downloadDbBtn">
-            <span class="ctx-label">Download DB</span>
         </button>
         <div class="ctx-divider"></div>
         <button type="button" id="centerBtn">
-            <span class="ctx-label">Center</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+                Center
+            </span>
         </button>
         <button type="button" id="toggleTileOutlinesBtn">
-            <span class="ctx-label">Tile Grid</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></svg>
+                Tile Grid
+            </span>
             <span class="ctx-value">Off</span>
         </button>
         <button type="button" id="solidTrailsBtn">
-            <span class="ctx-label">Solid Black</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+                Solid Black
+            </span>
             <span class="ctx-value">Off</span>
         </button>
         <button type="button" id="playerVisibilityBtn">
-            <span class="ctx-label">Player Visibility</span>
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>
+                Player Visibility
+            </span>
             <span class="ctx-value">All</span>
         </button>
         <div class="ctx-divider"></div>
-        <button type="button" id="deleteMapBtn">
-            <span class="ctx-label">Delete Map</span>
-            <span class="ctx-value"></span>
+        <button type="button" id="downloadDbBtn">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                Download DB
+            </span>
+        </button>
+        <button type="button" id="githubBtn">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-5 4 5 4M15 8l5 4-5 4"/></svg>
+                GitHub
+            </span>
         </button>
         <div class="ctx-divider"></div>
-        <button type="button" id="githubBtn">
-            <span class="ctx-label">GitHub</span>
+        <button type="button" id="deleteMapBtn" class="ctx-danger">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+                Delete Map
+            </span>
+            <span class="ctx-value"></span>
         </button>
     </div>
 

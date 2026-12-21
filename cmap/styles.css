@@ -455,3 +455,8 @@ img {
 .solid-trails img.leaflet-image-layer {
     filter: brightness(0);
 }
+
+.context-menu { min-width: 210px; }
+.context-menu .ctx-label { display: inline-flex; align-items: center; gap: 8px; }
+.ctx-icon { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.context-menu .ctx-danger .ctx-label { color: #f28b82; }
