@@ -73,6 +73,10 @@ echo "== Downloading archived maps"
     git clone -q --depth 1 https://github.com/yuan-miranda/tiles "$APP_DIR/archives/stier-v1" ||
     echo "Could not download the STIER v1 archive; run setup again to retry."
 
+echo "== Getting item pictures"
+"$APP_DIR/venv/bin/python" "$APP_DIR/get_textures.py" ||
+    echo "Could not get item pictures; inventories will show item names instead."
+
 echo "== Installing services"
 for name in app runner; do
     cat > "/etc/systemd/system/cmap-$name.service" <<EOF

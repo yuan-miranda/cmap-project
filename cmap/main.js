@@ -769,6 +769,57 @@ function closePlayerPopup() {
     }
 }
 
+function inventorySlot(item) {
+    const slot = document.createElement('div');
+    slot.className = item?.ench ? 'inv-slot enchanted' : 'inv-slot';
+    if (!item) return slot;
+    const img = document.createElement('img');
+    img.src = `/textures/${encodeURIComponent(item.id)}.png`;
+    img.alt = item.id.replaceAll('_', ' ');
+    slot.append(img);
+    if (item.n > 1) {
+        const count = document.createElement('span');
+        count.textContent = item.n;
+        slot.append(count);
+    }
+    return slot;
+}
+
+function inventoryGrid(items) {
+    const grid = document.createElement('div');
+    grid.className = 'inv-grid';
+    grid.append(...items.map(inventorySlot));
+    return grid;
+}
+
+/** Adds the inventory and ender chest beside the popup, if the mod has sent them. */
+async function showPopupInventory(name, point) {
+    const popup = document.getElementById('playerPopup');
+    const bag = document.getElementById('playerPopupItems');
+    const ender = document.getElementById('playerPopupEnder');
+    popup.classList.remove('with-items');
+    popup.dataset.player = name;
+    bag.replaceChildren();
+    ender.replaceChildren();
+
+    let snapshot;
+    try {
+        const res = await fetch(`/api/inventory?server=${getCurrentServer()}&player=${encodeURIComponent(name)}`);
+        if (!res.ok) return;
+        snapshot = await res.json();
+    } catch { return; }
+    if (popup.dataset.player !== name || popup.classList.contains('hidden')) return; // closed or replaced meanwhile
+
+    // armour and offhand, then the three inventory rows, then the hotbar
+    bag.append(inventoryGrid(snapshot.worn), inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
+    const label = document.createElement('div');
+    label.className = 'inv-label';
+    label.textContent = `Ender chest (${snapshot.ender.filter(Boolean).length})`;
+    ender.append(label, inventoryGrid(snapshot.ender));
+    popup.classList.add('with-items');
+    positionFloatingElement(popup, point.x + 10, point.y);
+}
+
 function openPlayerPopup(name, markerContainerPoint) {
     const entry = playerMarkers[name];
     if (!entry) return;
@@ -788,6 +839,7 @@ function openPlayerPopup(name, markerContainerPoint) {
         closePlayerPopup();
     };
 
+    showPopupInventory(name, markerContainerPoint);
     positionFloatingElement(popup, markerContainerPoint.x + 10, markerContainerPoint.y);
 
     setTimeout(() => {

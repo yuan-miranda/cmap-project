@@ -460,3 +460,18 @@ img {
 .context-menu .ctx-label { display: inline-flex; align-items: center; gap: 8px; }
 .ctx-icon { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .context-menu .ctx-danger .ctx-label { color: #f28b82; }
+
+/* Player card with inventory: head and name, inventory, ender chest side by side */
+.player-popup-items { display: none; }
+.player-popup.with-items { flex-direction: row; flex-wrap: wrap; align-items: flex-start; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 8px; gap: 12px; }
+.player-popup.with-items .player-popup-info { width: 130px; }
+.player-popup.with-items .player-popup-items { display: block; }
+.player-popup.with-items .player-popup-header { flex-direction: column; align-items: flex-start; }
+.player-popup.with-items .player-popup-avatar { width: 64px; height: 64px; }
+.player-popup.with-items .player-popup-name { max-width: 106px; }
+.inv-grid { display: grid; grid-template-columns: repeat(9, 24px); gap: 2px; margin-bottom: 6px; }
+.inv-slot { position: relative; width: 24px; height: 24px; background: #404040; display: flex; align-items: center; justify-content: center; }
+.inv-slot.enchanted { box-shadow: inset 0 0 0 1px #b58cff; }
+.inv-slot img { width: 20px; height: 20px; object-fit: cover; object-position: top; image-rendering: pixelated; font-size: 6px; color: #fff; overflow: hidden; }
+.inv-slot span { position: absolute; right: 1px; bottom: -2px; color: #fff; font-size: 10px; font-weight: 700; text-shadow: 1px 1px 1px #000; }
+.inv-label { color: #aaa; margin-bottom: 4px; font-size: 12px; }

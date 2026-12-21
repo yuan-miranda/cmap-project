@@ -3,6 +3,7 @@ import sqlite3
 import math
 import os
 import shutil
+import inventory
 import subprocess
 import json
 import time
@@ -119,6 +120,7 @@ def process_deletions(conn):
         return  # app.py has not created the table yet
     for server in map(clean_name, servers):
         delete_map(server)
+        inventory.delete(server)
         with conn:
             # drop positions not drawn yet, so they do not bring the map back
             conn.execute("DELETE FROM coordinates WHERE server = ?", (server,))

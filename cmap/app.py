@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import hmac
+import inventory
 import sqlite3
 import time
 import json
@@ -197,6 +198,28 @@ async def receive_coordinates(request: Request):
     return {"status": "success"}
 
 
+@app.post("/api/inventory")
+async def receive_inventory(request: Request):
+    body = await request.body()
+    if len(body) > 1_000_000:
+        raise HTTPException(status_code=413, detail="Too large")
+    try:
+        data = json.loads(body)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Not JSON")
+    if not isinstance(data, dict) or clean_name(data.get("server")) in ARCHIVES or not inventory.save(data):
+        raise HTTPException(status_code=400, detail="Not accepted")
+    return {"status": "success"}
+
+
+@app.get("/api/inventory")
+def get_inventory(player: str, server: str = DEFAULT):
+    snapshot = inventory.load(server, player)
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="No snapshot")
+    return snapshot
+
+
 def open_url(url):
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     return urllib.request.urlopen(request, timeout=10)
@@ -234,6 +257,10 @@ async def always_check_page_files(request: Request, call_next):
 
 # Web page. Files are listed one by one so the database and source stay private.
 app.mount("/images", StaticFiles(directory=os.path.join(BASE_DIR, "images")), name="images")
+
+
+# Item pictures made by get_textures.py
+app.mount("/textures", StaticFiles(directory=os.path.join(BASE_DIR, "textures"), check_dir=False), name="textures")
 
 
 @app.get("/")

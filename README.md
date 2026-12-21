@@ -88,6 +88,12 @@ Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 
 
 **STIER v1** is a finished map from [yuan-miranda/tiles](https://github.com/yuan-miranda/tiles). `setup.sh` downloads it to `cmap/archives/stier-v1`. It is read-only: it takes no new positions and cannot be deleted from the website.
 
+## Player inventories
+
+The mod sends each player's inventory, ender chest and main statistics every 30 seconds when they change, and when the player leaves. Click a player's head on the map to see the inventory and ender chest. They are public to anyone who can open the site.
+
+`setup.sh` runs `cmap/get_textures.py`, which downloads the Minecraft client from Mojang to make the item pictures.
+
 ## Delete a map
 
 Right-click the map and choose **Delete Map**. It removes the selected server's tiles, players and CSV logs in every dimension. The database keeps its history.
