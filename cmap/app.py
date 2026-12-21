@@ -181,9 +181,7 @@ def add_pin(body: dict):
         raise HTTPException(status_code=400, detail="Bad coordinates")
     if not name or abs(x) > 30_000_000 or abs(z) > 30_000_000:
         raise HTTPException(status_code=400, detail="Bad pin")
-    server = clean_name(body.get("server"))
-    if server in ARCHIVES:
-        raise HTTPException(status_code=400, detail="Archived maps cannot be changed")
+    server = clean_name(body.get("server"))  # archived maps can be pinned too: a pin only marks a spot
     conn = sqlite3.connect(DB_PATH, timeout=15)
     with conn:
         cursor = conn.execute("INSERT INTO pins (server, name, x, z) VALUES (?, ?, ?, ?)", (server, name, x, z))
