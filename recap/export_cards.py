@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-from build import HERE, load_names, read_nbt
+from build import HERE, load_names, offline_uuid, read_nbt
 
 sys.path.insert(0, os.path.join(HERE, "..", "cmap"))
 import inventory  # noqa: E402  the same code that stores the mod's snapshots
@@ -36,6 +36,11 @@ def main():
         on_map = {player["player_name"] for player in json.load(response)}
     names = load_names(glob.glob(os.path.join(HERE, "*cache*.json")) + [
         os.path.join(HERE, name) for name in ("whitelist.json", "ops.json", "names.txt")])
+    # some login mods make the ID from the lower-case name
+    for name in on_map:
+        names.setdefault(offline_uuid(name.lower()), name)
+    # capitals are ignored: the same account is often written both ways
+    wanted = {name.lower() for name in on_map}
 
     with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(source) as archive:
         inventory.FOLDER = folder
@@ -45,14 +50,18 @@ def main():
                 continue
             data = read_nbt(archive.read(path))
             name = names.get(path.rsplit("/", 1)[1][:-4]) or data.get("bukkit", {}).get("lastKnownName")
-            if name not in on_map:
+            if not name or name.lower() not in wanted:
                 continue
             played = archive.getinfo(path).date_time
-            if name not in newest or played > newest[name][0]:
-                newest[name] = (played, data)
+            key = name.lower()
+            if key not in newest or played > newest[key][0]:
+                newest[key] = (played, data)
 
         made = 0
-        for name, (_, data) in newest.items():
+        for name in sorted(on_map):
+            if name.lower() not in newest:
+                continue
+            data = newest[name.lower()][1]
             stacks = data.get("Inventory", [])
             worn = data.get("equipment", {})
             # older files keep armour in the inventory under slots 100-103 and -106
