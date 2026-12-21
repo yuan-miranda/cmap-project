@@ -76,6 +76,14 @@ The tiles repo holds:
 - `players.json`: each player's last position
 - `logs/<dimension>/<UTC date>.csv`: every recorded position (`timestamp,player_name,x,z`)
 
+## Heatmap shades
+
+A block gets one shade darker each time a position is recorded on it. Unvisited blocks are transparent.
+
+![The 16 heatmap shades, from light gray to black](docs/heatmap-palette.png)
+
+Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 25, 0. The steps are small at first, so lightly walked areas stay light, and larger towards black. To change them, edit `HEATMAP_SCALES` in `cmap/update_map.py`. Blocks already drawn keep their color until visited again.
+
 ## Privacy and security
 
 - The tiles repo is public, so player names, positions and times are public.
