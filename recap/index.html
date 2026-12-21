@@ -21,7 +21,7 @@
     .slot .text { font-size: 7px; line-height: 7px; text-align: center; overflow: hidden; max-height: 22px; word-break: break-all; }
     .slot .count { position: absolute; right: 1px; bottom: -2px; font-size: 10px; font-weight: 700; text-shadow: 1px 1px 1px #000; }
     .slot.ench { box-shadow: inset 0 0 0 1px #b58cff; }
-    summary { cursor: pointer; color: #aaa; margin-bottom: 4px; }
+    .label { color: #aaa; margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -35,7 +35,7 @@
         <option value="km">Farthest travelled</option>
         <option value="name">Name</option>
     </select>
-    <label><input type="checkbox" id="named" checked> Named players only</label>
+    <label><input type="checkbox" id="played" checked> Played 1 hour or more</label>
     <button id="prev">Previous</button>
     <span id="page"></span>
     <button id="next">Next</button>
@@ -84,7 +84,7 @@ function card(player) {
     const who = el('div', 'who');
     const head = el('img', 'head');
     head.loading = 'lazy';
-    head.src = `https://mc-heads.net/avatar/${encodeURIComponent(player.name ?? 'MHF_Steve')}/64`;
+    head.src = `https://mc-heads.net/avatar/${encodeURIComponent(player.name ?? (player.uuid[14] === '4' ? player.uuid : 'MHF_Steve'))}/64`;
     const stats = el('div', 'stats');
     for (const line of [`${player.hours} h played`, `${player.deaths} deaths`, `${player.kills} mob kills`,
         `${player.mined} mined`, `${player.km} km`, `Level ${player.level}`]) {
@@ -96,9 +96,7 @@ function card(player) {
     const bag = el('div');
     // armour and offhand, then the three inventory rows, then the hotbar
     bag.append(items(player.worn), items(player.inv.slice(9)), items(player.inv.slice(0, 9)));
-    const ender = el('details');
-    ender.append(el('summary', '', `Ender chest (${player.ender.filter(Boolean).length})`), items(player.ender));
-    bag.append(ender);
+    bag.append(el('div', 'label', `Ender chest (${player.ender.filter(Boolean).length})`), items(player.ender));
 
     const box = el('section', 'card');
     box.append(who, bag);
@@ -113,7 +111,7 @@ function render() {
     const query = $('search').value.trim().toLowerCase();
     const sort = $('sort').value;
     const list = window.RECAP.players
-        .filter(p => (!$('named').checked || p.name) && (!query || (p.name ?? p.uuid).toLowerCase().includes(query)))
+        .filter(p => (!$('played').checked || p.hours >= 1) && (!query || (p.name ?? p.uuid).toLowerCase().includes(query)))
         .sort((a, b) => sort === 'name' ? (a.name ?? '~').localeCompare(b.name ?? '~') : b[sort] - a[sort]);
     const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
     page = Math.min(page, pages - 1);
@@ -123,7 +121,7 @@ function render() {
     $('next').disabled = page === pages - 1;
 }
 
-for (const id of ['search', 'sort', 'named']) $(id).addEventListener('input', () => { page = 0; render(); });
+for (const id of ['search', 'sort', 'played']) $(id).addEventListener('input', () => { page = 0; render(); });
 $('prev').addEventListener('click', () => { page--; render(); scrollTo(0, 0); });
 $('next').addEventListener('click', () => { page++; render(); scrollTo(0, 0); });
 render();
