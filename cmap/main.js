@@ -3,7 +3,7 @@
 // =====================================================================
 
 const GITHUB_USER = 'yuan-miranda';
-const GITHUB_REPO = 'tiles';
+const GITHUB_REPO = 'tiles01';
 const GITHUB_BRANCH = 'main';
 
 const TILE_SIZE = 512;
@@ -75,6 +75,17 @@ function positionFloatingElement(el, x, y, margin = 8) {
     const { width, height } = el.getBoundingClientRect();
     el.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin))}px`;
     el.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - height - margin))}px`;
+}
+
+/** Copies text. navigator.clipboard only exists on HTTPS or localhost, so fall back for plain HTTP. */
+function copyText(text) {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
 }
 
 // =====================================================================
@@ -666,11 +677,11 @@ function createMapContextMenu(e) {
     document.getElementById('playerVisibilityBtn').querySelector('.ctx-value').textContent = PLAYER_VISIBILITY_LABELS[playerVisibility];
 
     const close = () => menu.classList.add('hidden');
-    document.getElementById('copyCoordinatesBtn').onclick = () => { navigator.clipboard.writeText(`${mc_x}, ${mc_z}`); close(); };
-    document.getElementById('copyTileBtn').onclick = () => { navigator.clipboard.writeText(`${tileX} ${tileY}`); close(); };
+    document.getElementById('copyCoordinatesBtn').onclick = () => { copyText(`${mc_x}, ${mc_z}`); close(); };
+    document.getElementById('copyTileBtn').onclick = () => { copyText(`${tileX} ${tileY}`); close(); };
     document.getElementById('downloadDbBtn').onclick = () => {
         const link = document.createElement('a');
-        link.href = '/api/coordinatesDb';
+        link.href = '/api/coordinates.db';
         link.download = 'coordinates.db';
         document.body.appendChild(link);
         link.click();

@@ -1,10 +1,13 @@
 import subprocess
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 import sqlite3
 import json
 import os
+import urllib.parse
+import urllib.request
 import uvicorn
 
 app = FastAPI()
@@ -113,6 +116,57 @@ async def receive_coordinates(request: Request):
     conn.commit()
     conn.close()
     return {"status": "success"}
+
+
+def open_url(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    return urllib.request.urlopen(request, timeout=10)
+
+
+@app.get("/api/playerHeads")
+def get_player_head(tag: str):
+    base = "https://bedrockviewer.com"
+    try:
+        with open_url(f"{base}/profile/{urllib.parse.quote(tag, safe='')}/json") as response:
+            profile = json.load(response)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Profile not found")
+
+    for key in ("avatar_url", "thumbnail_url"):
+        if not profile.get(key):
+            continue
+        image_url = urllib.parse.urljoin(base, profile[key])
+        try:
+            with open_url(image_url):
+                return {"url": image_url}
+        except Exception:
+            continue
+
+    raise HTTPException(status_code=502, detail="No usable avatar image")
+
+
+# Web page. Files are listed one by one so the database and source stay private.
+app.mount("/images", StaticFiles(directory=os.path.join(BASE_DIR, "images")), name="images")
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(BASE_DIR, "index.html"))
+
+
+@app.get("/main.js")
+def main_js():
+    return FileResponse(os.path.join(BASE_DIR, "main.js"))
+
+
+@app.get("/styles.css")
+def styles_css():
+    return FileResponse(os.path.join(BASE_DIR, "styles.css"))
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(os.path.join(BASE_DIR, "favicon.ico"))
 
 
 if __name__ == "__main__":
