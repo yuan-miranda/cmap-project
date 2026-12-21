@@ -11,26 +11,15 @@ DB_PATH = "coordinates.db"
 TILE_SIZE = 512
 PLAYERS_JSON_PATH = "tiles/players.json"
 
-HEATMAP_SCALES = [
-    (210, 210, 210, 255),  # Lightest Gray
-    (180, 180, 180, 255),
-    (150, 150, 150, 255),
-    (120, 120, 120, 255),
-    (90, 90, 90, 255),
-    (60, 60, 60, 255),
-    (30, 30, 30, 255),
-    (0, 0, 0, 255),  # Pure Black
-]
+# 16 shades, from lightest gray (210) down to pure black (0) in steps of 14
+HEATMAP_SCALES = [(v, v, v, 255) for v in range(210, -1, -14)]
 
 
 def get_darker_color(current_rgba):
     if current_rgba[3] == 0:
         return HEATMAP_SCALES[0]
-    current_rgb = current_rgba[:3]
-    for i in range(len(HEATMAP_SCALES) - 1):
-        if current_rgb == HEATMAP_SCALES[i][:3]:
-            return HEATMAP_SCALES[i + 1]
-    return HEATMAP_SCALES[-1]
+    # First shade darker than the current one, so tiles drawn with other shades still work
+    return next((s for s in HEATMAP_SCALES if s[0] < current_rgba[0]), HEATMAP_SCALES[-1])
 
 
 def append_coordinate_logs(rows):

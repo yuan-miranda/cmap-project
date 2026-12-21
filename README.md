@@ -38,7 +38,7 @@ Built for Minecraft 26.2.
 
 The tiles repo holds:
 
-- `<dimension>/tile_<x>_<z>.png`: 512×512 heatmap tiles, 8 shades from light gray to black
+- `<dimension>/tile_<x>_<z>.png`: 512×512 heatmap tiles, 16 shades from light gray to black
 - `players.json`: each player's last position
 - `logs/<dimension>/<UTC date>.csv`: every recorded position (`timestamp,player_name,x,z`)
 
