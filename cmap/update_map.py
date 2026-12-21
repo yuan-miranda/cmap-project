@@ -11,15 +11,15 @@ from servers import clean_name, prefix
 DB_PATH = "coordinates.db"
 TILE_SIZE = 512
 
-# 16 shades, from lightest gray (210) down to pure black (0) in steps of 14
-HEATMAP_SCALES = [(v, v, v, 255) for v in range(210, -1, -14)]
+# 16 shades, from light gray (220) down to dark gray (70) in steps of 10
+HEATMAP_SCALES = [(v, v, v, 255) for v in range(220, 69, -10)]
 
 
 def get_darker_color(current_rgba):
     if current_rgba[3] == 0:
         return HEATMAP_SCALES[0]
     # First shade darker than the current one, so tiles drawn with other shades still work
-    return next((s for s in HEATMAP_SCALES if s[0] < current_rgba[0]), HEATMAP_SCALES[-1])
+    return next((s for s in HEATMAP_SCALES if s[0] < current_rgba[0]), current_rgba)
 
 
 def append_coordinate_logs(rows, root):
