@@ -332,7 +332,11 @@ function createMapInstance() {
         updateAllEdgeIndicators();
     });
     map.on('move zoom', updateAllEdgeIndicators);
-    const showZoom = () => { document.getElementById('zoomDisplay').textContent = `zoom: ${map.getZoom()}`; };
+    const showZoom = () => {
+        document.getElementById('zoomDisplay').textContent = `zoom: ${map.getZoom()}`;
+        // Map icons are 16px, and 2px smaller for each level below 0 so they don't hide the trails
+        document.documentElement.style.setProperty('--icon-size', `${16 + 2 * Math.min(map.getZoom(), 0)}px`);
+    };
     map.on('zoomend', showZoom);
     overviewOverlays.clear(); // any old ones belonged to the previous map
     map.on('zoomend', updateOverview);

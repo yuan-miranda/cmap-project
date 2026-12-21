@@ -430,3 +430,11 @@ img {
 .player-popup-follow-btn:hover {
     background: rgba(255, 255, 255, 0.1);
 }
+
+/* Size follows the zoom level (see showZoom in main.js); margins keep icons centred */
+.leaflet-marker-icon.map-icon {
+    width: var(--icon-size, 16px) !important;
+    height: var(--icon-size, 16px) !important;
+    margin-left: calc(var(--icon-size, 16px) / -2) !important;
+    margin-top: calc(var(--icon-size, 16px) / -2) !important;
+}
