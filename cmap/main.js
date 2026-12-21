@@ -238,10 +238,6 @@ const HeatmapTileLayer = L.GridLayer.extend({
         const wrapper = document.createElement('div');
         wrapper.className = 'heatmap-tile-wrapper';
         wrapper.style.cssText = 'width:100%;height:100%;overflow:hidden;';
-        if (tileOutlinesEnabled) {
-            wrapper.style.outline = '1px solid rgba(0,0,0,0.25)';
-            wrapper.style.outlineOffset = '-1px';
-        }
         const img = document.createElement('img');
         img.style.cssText = 'width:100%;height:100%;display:block;image-rendering:pixelated;';
         const tileX = coords.x - CENTER.x / TILE_SIZE;
@@ -288,12 +284,31 @@ function updateOverview() {
         if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
     }
 }
+// The tile grid is its own layer, so it shows at every zoom, including over unexplored areas
+const TileGridLayer = L.GridLayer.extend({
+    createTile(coords) {
+        const size = this.getTileSize().x;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const step = TILE_SIZE * 2 ** coords.z; // screen pixels per 512-block tile
+        const ctx = canvas.getContext('2d');
+        // fainter when the lines are close together, so they don't bury the trails
+        ctx.fillStyle = `rgba(0,0,0,${step < 32 ? 0.12 : 0.25})`;
+        const first = start => (step - (((start % step) + step) % step)) % step;
+        for (let x = first(coords.x * size); x < size; x += step) ctx.fillRect(x, 0, 1, size);
+        for (let y = first(coords.y * size); y < size; y += step) ctx.fillRect(0, y, size, 1);
+        return canvas;
+    },
+});
+
+let tileGridLayer = null;
+
 function applyTileOutlineState() {
     if (!map) return;
-    map.getPane('tilePane')?.querySelectorAll('.heatmap-tile-wrapper').forEach(el => {
-        el.style.outline = tileOutlinesEnabled ? '1px solid rgba(0,0,0,0.25)' : '';
-        el.style.outlineOffset = tileOutlinesEnabled ? '-1px' : '';
-    });
+    tileGridLayer?.remove();
+    tileGridLayer = tileOutlinesEnabled
+        ? new TileGridLayer({ minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 2 }).addTo(map)
+        : null;
 }
 
 function setTileOutlinesEnabled(enabled) {
