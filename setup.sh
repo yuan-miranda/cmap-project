@@ -12,7 +12,7 @@ fi
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmap"
 TILES_DIR="$APP_DIR/tiles"
 KEY="/root/.ssh/cmap_tiles"
-PORT=5000
+PORT=80
 
 REPO="${1:-}"
 if [ -z "$REPO" ] && [ -d "$TILES_DIR/.git" ]; then
@@ -96,5 +96,5 @@ fi
 sleep 3
 systemctl is-active cmap-app cmap-runner
 echo
-echo "Done: http://$(hostname -I | awk '{print $1}'):$PORT"
+echo "Done: http://$(hostname -I | awk '{print $1}')"
 echo "Logs: journalctl -u cmap-app -u cmap-runner -f"
