@@ -5,7 +5,7 @@ A live web map of where players have been on a Minecraft server.
 ## How it works
 
 1. `cmap-fabric` (server-side mod) sends the positions of players who moved, every 2 seconds.
-2. `cmap/app.py` receives them on port 80 and serves the web page.
+2. `cmap/app.py` receives them and serves the web page, behind Caddy.
 3. `cmap/runner.py` runs `cmap/update_map.py` every 10 seconds, which draws heatmap tiles and pushes them to your tiles repo.
 4. The web page loads tiles from that repo through rawcdn.githack.com.
 
@@ -15,14 +15,16 @@ Create a **public** GitHub repo for the tiles, then run as root:
 
 ```bash
 git clone https://github.com/yuan-miranda/cmap.git cmap-project
-bash cmap-project/setup.sh <owner>/<tiles-repo>
+bash cmap-project/setup.sh <owner>/<tiles-repo> <domain>
 ```
+
+`<domain>` is a hostname pointing at the server, such as a free No-IP one. It is remembered for later runs. Leave it out to serve plain HTTP.
 
 The script prints an SSH key and waits. Add it to the tiles repo under Settings → Deploy keys with **Allow write access**, then press Enter.
 
-The site is then at `http://<server-ip>`. If your host has a separate firewall, open port 80 there too.
+The site is then at `https://<domain>`. If your host has a separate firewall, open ports 80 and 443 there too.
 
-Logs: `journalctl -u cmap-app -u cmap-runner -f`
+Logs: `journalctl -u cmap-app -u cmap-runner -u caddy -f`
 
 ## Update
 

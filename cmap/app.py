@@ -180,4 +180,5 @@ def favicon():
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=80)
+    # Only reachable from this machine; Caddy is the public front (see setup.sh)
+    uvicorn.run(app, host="127.0.0.1", port=5000)

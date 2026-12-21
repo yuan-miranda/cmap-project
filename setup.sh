@@ -1,6 +1,7 @@
 #!/bin/bash
 # One-file setup for a fresh Ubuntu server. Safe to run again.
-#   sudo bash setup.sh owner/tiles-repo
+#   sudo bash setup.sh owner/tiles-repo [domain]
+# With a domain pointing at this server, the site gets HTTPS. Without one, plain HTTP.
 # The tiles repo must be a public GitHub repo that you can add a deploy key to.
 set -euo pipefail
 
@@ -12,7 +13,8 @@ fi
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmap"
 TILES_DIR="$APP_DIR/tiles"
 KEY="/root/.ssh/cmap_tiles"
-PORT=80
+DOMAIN_FILE="/etc/cmap-domain"
+DOMAIN="${2:-$(cat "$DOMAIN_FILE" 2>/dev/null || true)}"
 
 REPO="${1:-}"
 if [ -z "$REPO" ] && [ -d "$TILES_DIR/.git" ]; then
@@ -89,12 +91,29 @@ systemctl daemon-reload
 systemctl enable cmap-app cmap-runner
 systemctl restart cmap-app cmap-runner
 
+# Installed after the app restarts, so port 80 is free for Caddy
+echo "== Installing web server"
+apt-get install -y caddy
+cat > /etc/caddy/Caddyfile <<EOF
+${DOMAIN:-:80} {
+    reverse_proxy 127.0.0.1:5000
+}
+EOF
+[ -z "$DOMAIN" ] || echo "$DOMAIN" > "$DOMAIN_FILE"
+systemctl enable caddy
+systemctl restart caddy
+
 if command -v ufw >/dev/null; then
-    ufw allow "$PORT/tcp"
+    ufw allow 80/tcp
+    ufw allow 443/tcp
 fi
 
 sleep 3
-systemctl is-active cmap-app cmap-runner
+systemctl is-active cmap-app cmap-runner caddy
 echo
-echo "Done: http://$(hostname -I | awk '{print $1}')"
-echo "Logs: journalctl -u cmap-app -u cmap-runner -f"
+if [ -n "$DOMAIN" ]; then
+    echo "Done: https://$DOMAIN"
+else
+    echo "Done: http://$(hostname -I | awk '{print $1}')"
+fi
+echo "Logs: journalctl -u cmap-app -u cmap-runner -u caddy -f"
