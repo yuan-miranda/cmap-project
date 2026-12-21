@@ -174,6 +174,14 @@ def get_player_head(tag: str):
     raise HTTPException(status_code=502, detail="No usable avatar image")
 
 
+@app.middleware("http")
+async def always_check_page_files(request: Request, call_next):
+    response = await call_next(request)
+    # Without this, browsers keep using the old page after an update
+    if request.url.path in ("/", "/main.js", "/styles.css"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 # Web page. Files are listed one by one so the database and source stay private.
 app.mount("/images", StaticFiles(directory=os.path.join(BASE_DIR, "images")), name="images")
 
