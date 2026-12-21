@@ -24,7 +24,29 @@ The site is then at `http://<server-ip>:5000`. If your host has a separate firew
 
 Logs: `journalctl -u cmap-app -u cmap-runner -f`
 
-To update: `git -C cmap-project pull && bash cmap-project/setup.sh`
+## Update
+
+No need to stop anything first. This downloads the new code and restarts the services:
+
+```bash
+git -C cmap-project pull && bash cmap-project/setup.sh
+```
+
+## Stop and start
+
+```bash
+systemctl stop cmap-app cmap-runner
+```
+
+```bash
+systemctl start cmap-app cmap-runner
+```
+
+Stopped services start again after a reboot. To keep them off:
+
+```bash
+systemctl disable --now cmap-app cmap-runner
+```
 
 ## Mod setup
 
