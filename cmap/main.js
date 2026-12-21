@@ -110,7 +110,12 @@ function positionFloatingElement(el, x, y, margin = 8) {
 
 /** Copies text. navigator.clipboard only exists on HTTPS or localhost, so fall back for plain HTTP. */
 function copyText(text) {
-    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    // some browsers refuse the clipboard API; the old way below still works there
+    if (navigator.clipboard) return navigator.clipboard.writeText(text).catch(() => copyWithTextarea(text));
+    copyWithTextarea(text);
+}
+
+function copyWithTextarea(text) {
     const area = document.createElement('textarea');
     area.value = text;
     document.body.appendChild(area);
@@ -814,12 +819,15 @@ async function showPopupInventory(name, point) {
     if (popup.dataset.player !== name || popup.classList.contains('hidden')) return; // closed or replaced meanwhile
 
     // the three inventory rows, then the hotbar
-    bag.append(inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
-    const label = document.createElement('div');
-    label.className = 'inv-label';
-    label.textContent = `Ender chest (${snapshot.ender.filter(Boolean).length})`;
+    const heading = (text, items) => {
+        const node = document.createElement('div');
+        node.className = 'inv-label';
+        node.textContent = `${text} (${items.filter(Boolean).length})`;
+        return node;
+    };
+    bag.append(heading('Inventory', snapshot.inventory), inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
     // armour and offhand sit under the ender chest, level with the hotbar
-    ender.append(label, inventoryGrid(snapshot.ender), inventoryGrid(snapshot.worn));
+    ender.append(heading('Ender chest', snapshot.ender), inventoryGrid(snapshot.ender), inventoryGrid(snapshot.worn));
     popup.classList.add('with-items');
     positionFloatingElement(popup, point.x + 10, point.y);
 }
@@ -833,7 +841,14 @@ function openPlayerPopup(name, markerContainerPoint) {
     const avatar = document.getElementById('playerPopupAvatar');
     avatar.src = getPlayerAvatarUrl(name);
     avatar.alt = name;
-    document.getElementById('playerPopupName').textContent = name;
+    const nameEl = document.getElementById('playerPopupName');
+    nameEl.textContent = name;
+    nameEl.title = `${name} (click to copy)`;
+    nameEl.onclick = async () => {
+        await copyText(name);
+        nameEl.textContent = 'Copied!';
+        setTimeout(() => { if (nameEl.textContent === 'Copied!') nameEl.textContent = name; }, 900);
+    };
     document.getElementById('playerPopupCoords').textContent = `x: ${entry.mc_x}  z: ${entry.mc_z}`;
 
     const followBtn = document.getElementById('playerPopupFollowBtn');

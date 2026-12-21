@@ -35,6 +35,17 @@
     .slot.container:hover { outline: 1px solid #fff; }
     .slot.ench { box-shadow: inset 0 0 0 1px #b58cff; }
     .label { color: #aaa; margin-bottom: 4px; }
+    /* phones: one card per row, head and stats on top, inventory below */
+    @media (max-width: 600px) {
+        body { padding: 8px; }
+        #search { flex: 1 1 100%; }
+        #grid { grid-template-columns: minmax(0, 1fr); }
+        .card { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+        .who { width: 232px; display: grid; grid-template-columns: 72px 1fr; column-gap: 12px; align-content: start; }
+        .head { grid-row: 1 / span 3; }
+        .who > strong, .wealth, .stats { grid-column: 2; }
+        .more { justify-self: stretch; }
+    }
 </style>
 </head>
 <body>

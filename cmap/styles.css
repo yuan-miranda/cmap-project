@@ -475,8 +475,18 @@ img {
 .inv-slot img { width: 20px; height: 20px; object-fit: cover; object-position: top; image-rendering: pixelated; font-size: 6px; color: #fff; overflow: hidden; }
 .inv-slot span { position: absolute; right: 1px; bottom: -2px; color: #fff; font-size: 10px; font-weight: 700; text-shadow: 1px 1px 1px #000; }
 .inv-label { color: #aaa; height: 14px; line-height: 14px; margin-bottom: 4px; font-size: 12px; }
-/* the height of the "Ender chest" label, so both grids start on the same line */
-.player-popup.with-items #playerPopupItems { margin-top: 18px; }
+.player-popup-name { cursor: pointer; }
 .recap-btn { position: absolute; top: 16px; left: 16px; z-index: 1000; padding: 6px 12px; background: rgba(30, 30, 30, 0.85); color: #e8e8e8; border-radius: 4px; font-size: 13px; font-weight: 700; text-decoration: none; }
 .recap-btn:hover { background: #444; }
 .recap-btn[hidden] { display: none; }
+
+/* Phones: the player card sits in the middle, head and details on top, grids below */
+@media (max-width: 600px) {
+    .player-popup.with-items { position: fixed; left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); flex-direction: column; flex-wrap: nowrap; width: max-content; }
+    .player-popup.with-items .player-popup-info { width: 232px; display: grid; grid-template-columns: 56px 1fr; column-gap: 10px; align-items: center; }
+    .player-popup.with-items .player-popup-header { display: contents; }
+    .player-popup.with-items .player-popup-avatar { width: 56px; height: 56px; grid-row: 1 / span 3; }
+    .player-popup.with-items .player-popup-name { max-width: 166px; }
+    .player-popup.with-items .ctx-divider { display: none; }
+    .player-popup.with-items .player-popup-coords, .player-popup.with-items .player-popup-follow-btn { padding: 2px 0; }
+}
