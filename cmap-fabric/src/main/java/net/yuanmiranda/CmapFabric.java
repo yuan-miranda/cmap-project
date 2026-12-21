@@ -21,7 +21,7 @@ public class CmapFabric implements ModInitializer {
 	public static final String MOD_ID = "cmap-fabric";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	private static final String API_COORDINATES = "http://143.198.197.173:5000/api/coordinates";
+	private static final String API_COORDINATES = "http://cmap-project.ddns.net:5000/api/coordinates";
 
 	private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
 	private static final Gson GSON = new Gson();
