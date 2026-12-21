@@ -8,6 +8,7 @@ let GITHUB_REPO = 'tiles01';
 const GITHUB_BRANCH = 'main';
 
 const TILE_SIZE = 512;
+const MIN_ZOOM = -3; // each step below 0 halves the scale
 const RESOLUTION = 131072;
 const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
@@ -200,6 +201,7 @@ const HeatmapTileLayer = L.GridLayer.extend({
         tileSize: TILE_SIZE,
         dimension: 'overworld',
         className: 'heatmap-grid',
+        minZoom: MIN_ZOOM,
         minNativeZoom: 0,
         maxNativeZoom: 0,
     },
@@ -256,7 +258,7 @@ function createMapInstance() {
 
     map = L.map('map', {
         crs: L.CRS.Simple,
-        minZoom: 0, maxZoom: 4,
+        minZoom: MIN_ZOOM, maxZoom: 4,
         zoomSnap: 1, zoomDelta: 1,
         zoomControl: false,
         maxBounds: [[0, RESOLUTION], [-RESOLUTION, 0]],
