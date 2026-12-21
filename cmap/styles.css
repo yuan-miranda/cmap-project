@@ -490,18 +490,18 @@ img {
     .player-popup.with-items .ctx-divider { display: none; }
     .player-popup.with-items .player-popup-coords, .player-popup.with-items .player-popup-follow-btn { padding: 2px 0; }
 }
-/* pins that open a build in 3D */
+/* red dots on STIER v1 that preview a build in 3D */
 .pin-3d span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
+    display: block;
+    width: 100%;
+    height: 100%;
     box-sizing: border-box;
     border: 2px solid #fff;
-    border-radius: 50% 50% 50% 0;
-    background: #c0392b;
-    color: #fff;
-    font: bold 10px sans-serif;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    border-radius: 50%;
+    background: #e02424;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
+
+.preview-3d { display: flex; flex-direction: column; gap: 8px; width: 240px; }
+.preview-3d iframe { width: 100%; height: 170px; border: 0; background: #000; pointer-events: none; }
+.preview-3d button { padding: 6px; cursor: pointer; }

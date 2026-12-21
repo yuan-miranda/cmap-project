@@ -202,13 +202,13 @@ const compassIcon = makeLeafletIcon('images/Compass.png');
 
 // Builds saved from STIER v1 that can be viewed in 3D, each rendered as its own map
 const BUILDS_3D = [
-    { map: 'castle', name: 'Castle compound', x: 750, z: 1300 },
-    { map: 'town', name: 'Main town', x: 240, z: -1460 },
-    { map: 'west', name: 'West island', x: -816, z: -1600 },
-    { map: 'south', name: 'South islands', x: -500, z: -1260 },
-    { map: 'north', name: 'North fortress', x: -480, z: -4128 },
-    { map: 'cherry', name: 'Cherry grove village', x: 1130, z: 1470 },
-    { map: 'hilltop', name: 'Hilltop halls', x: 1590, z: 1660 },
+    { map: 'castle', name: 'Castle compound', x: 750, z: 1300, distance: 450 },
+    { map: 'town', name: 'Main town', x: 240, z: -1460, distance: 500 },
+    { map: 'west', name: 'West island', x: -816, z: -1600, distance: 320 },
+    { map: 'south', name: 'South islands', x: -500, z: -1260, distance: 300 },
+    { map: 'north', name: 'North fortress', x: -480, z: -4128, distance: 260 },
+    { map: 'cherry', name: 'Cherry grove village', x: 1130, z: 1470, distance: 520 },
+    { map: 'hilltop', name: 'Hilltop halls', x: 1590, z: 1660, distance: 160 },
 ];
 
 /** Pins the saved builds on STIER v1, once the 3D render is on the server. */
@@ -220,12 +220,39 @@ async function add3dPins() {
     } catch { return; }
     if (target !== map) return; // the map was rebuilt while waiting
 
-    const icon = L.divIcon({ className: 'pin-3d', html: '<span>3D</span>', iconSize: [28, 28], iconAnchor: [14, 28] });
-    for (const { map: id, name, x, z } of BUILDS_3D) {
-        L.marker([CENTER.y - z, CENTER.x + x], { icon, title: `${name} (open in 3D)` })
-            .on('click', () => window.open(`/3d/#${id}:${x}:80:${z}:300:0:0.9:0:0:perspective`, '_blank', 'noopener'))
-            .addTo(target);
-    }
+    // map-icon sizes the dot like the compass at every zoom level
+    const icon = L.divIcon({ className: 'map-icon pin-3d', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
+    for (const build of BUILDS_3D) addBuildPin(build, icon, target);
+}
+
+/** A dot that opens a small preview of the build, with a button to the full 3D view. */
+function addBuildPin({ map: id, name, x, z, distance }, icon, target) {
+    const url = `/3d/#${id}:${x}:80:${z}:${distance}:0:0.9:0:0:perspective`;
+    const content = document.createElement('div');
+    content.className = 'preview-3d';
+    const title = document.createElement('strong');
+    title.textContent = name;
+    const frame = document.createElement('iframe');
+    frame.title = `${name} preview`;
+    // only the picture: hide the viewer's toolbars
+    frame.addEventListener('load', () => {
+        const style = frame.contentDocument?.createElement('style');
+        if (!style) return;
+        style.textContent = '.control-bar, #zoom-buttons, .side-menu { display: none !important; }';
+        frame.contentDocument.head.append(style);
+    });
+    const visit = document.createElement('button');
+    visit.type = 'button';
+    visit.textContent = 'Visit';
+    visit.onclick = () => window.open(url, '_blank', 'noopener');
+    content.append(title, frame, visit);
+
+    L.marker([CENTER.y - z, CENTER.x + x], { icon, title: name })
+        .bindPopup(content, { minWidth: 240, maxWidth: 240 })
+        // loaded only while open, so closed previews cost nothing
+        .on('popupopen', () => { frame.src = url; })
+        .on('popupclose', () => { frame.src = 'about:blank'; })
+        .addTo(target);
 }
 
 // =====================================================================
