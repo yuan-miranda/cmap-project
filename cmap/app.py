@@ -288,6 +288,29 @@ def recap_data():
     return FileResponse(RECAP_DATA, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+# The STIER v1 builds in 3D: a BlueMap web folder, uploaded like the recap data
+VIEW_3D_DIR = os.path.join(BASE_DIR, "view3d")
+
+
+@app.get("/3d")
+def view_3d_redirect():
+    return RedirectResponse("/3d/")
+
+
+@app.get("/3d/{path:path}")
+def view_3d(path: str):
+    full_path = os.path.realpath(os.path.join(VIEW_3D_DIR, path or "index.html"))
+    if not full_path.startswith(os.path.realpath(VIEW_3D_DIR) + os.sep):
+        raise HTTPException(status_code=404)
+    if os.path.isfile(full_path):
+        return FileResponse(full_path)
+    # BlueMap stores its map data gzipped and expects the server to say so
+    if os.path.isfile(full_path + ".gz"):
+        media_type = "application/json" if path.endswith(".json") else "application/octet-stream"
+        return FileResponse(full_path + ".gz", media_type=media_type, headers={"Content-Encoding": "gzip"})
+    raise HTTPException(status_code=404)
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(BASE_DIR, "index.html"))

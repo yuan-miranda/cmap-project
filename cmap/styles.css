@@ -490,3 +490,18 @@ img {
     .player-popup.with-items .ctx-divider { display: none; }
     .player-popup.with-items .player-popup-coords, .player-popup.with-items .player-popup-follow-btn { padding: 2px 0; }
 }
+/* pins that open a build in 3D */
+.pin-3d span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    box-sizing: border-box;
+    border: 2px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    background: #c0392b;
+    color: #fff;
+    font: bold 10px sans-serif;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
