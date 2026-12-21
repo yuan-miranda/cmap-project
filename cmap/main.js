@@ -214,6 +214,7 @@ async function refreshTiles() {
     tileVersions = new Map(tiles.map(([x, z, version]) => [tileKey(dimension, x, z), version]));
     map?.getPane('tilePane')?.querySelectorAll('img[data-tile]').forEach(showTile);
     updateOverview();
+    applyTileOutlineState();
 }
 
 /** Points a grid image at the current version of its tile, if the tile exists. */
@@ -284,31 +285,25 @@ function updateOverview() {
         if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
     }
 }
-// The tile grid is its own layer, so it shows at every zoom, including over unexplored areas
-const TileGridLayer = L.GridLayer.extend({
-    createTile(coords) {
-        const size = this.getTileSize().x;
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
-        const step = TILE_SIZE * 2 ** coords.z; // screen pixels per 512-block tile
-        const ctx = canvas.getContext('2d');
-        // fainter when the lines are close together, so they don't bury the trails
-        ctx.fillStyle = `rgba(0,0,0,${step < 32 ? 0.12 : 0.25})`;
-        const first = start => (step - (((start % step) + step) % step)) % step;
-        for (let x = first(coords.x * size); x < size; x += step) ctx.fillRect(x, 0, 1, size);
-        for (let y = first(coords.y * size); y < size; y += step) ctx.fillRect(0, y, size, 1);
-        return canvas;
-    },
-});
-
+// The tile grid outlines only the tiles that exist, at every zoom
 let tileGridLayer = null;
+let tileGridKeys = '';
 
 function applyTileOutlineState() {
     if (!map) return;
+    const root = `${getServerPrefix()}${getCurrentDimension()}/`;
+    const keys = tileOutlinesEnabled ? [...tileVersions.keys()].filter(key => key.startsWith(root)).sort() : [];
+    // nothing to redraw if the same tiles are already outlined on this map
+    if (tileGridLayer && map.hasLayer(tileGridLayer) && keys.join() === tileGridKeys) return;
+
     tileGridLayer?.remove();
-    tileGridLayer = tileOutlinesEnabled
-        ? new TileGridLayer({ minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 2 }).addTo(map)
-        : null;
+    tileGridKeys = keys.join();
+    tileGridLayer = L.layerGroup(keys.map(key => {
+        const [, x, z] = key.match(/tile_(-?\d+)_(-?\d+)\.png$/).map(Number);
+        const west = CENTER.x + x * TILE_SIZE, north = CENTER.y - z * TILE_SIZE;
+        const bounds = [[north - TILE_SIZE, west], [north, west + TILE_SIZE]];
+        return L.rectangle(bounds, { interactive: false, fill: false, color: '#000', opacity: 0.25, weight: 1 });
+    })).addTo(map);
 }
 
 function setTileOutlinesEnabled(enabled) {
