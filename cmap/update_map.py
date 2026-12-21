@@ -45,7 +45,7 @@ def append_coordinate_logs(rows, root):
 
 
 def draw_server(server, rows):
-    """Draws one server's rows. Returns the paths changed, relative to tiles/."""
+    """Draws one server's rows into tiles/."""
     root = prefix(server)
     players_path = f"tiles/{root}players.json"
 
@@ -59,7 +59,6 @@ def draw_server(server, rows):
             pass
 
     opened_tiles = {}
-    changed = {f"{root}players.json"}
 
     for _, player_name, x, z, dimension, timestamp in rows:
         tile_x = math.floor(x / TILE_SIZE)
@@ -86,7 +85,6 @@ def draw_server(server, rows):
             "dimension": dimension,
             "last_seen": max(timestamp or 0, existing.get("last_seen", 0)),
         }
-        changed.add(git_path)
 
     for git_path, img in opened_tiles.items():
         os.makedirs(os.path.dirname(f"tiles/{git_path}"), exist_ok=True)
@@ -98,8 +96,7 @@ def draw_server(server, rows):
         json.dump(list(player_data.values()), f, indent=4)
     os.replace(f"{players_path}.tmp", players_path)
 
-    changed.update(append_coordinate_logs(rows, root))
-    return changed
+    append_coordinate_logs(rows, root)
 
 def update_heatmap_tiles():
     conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -127,9 +124,8 @@ def update_heatmap_tiles():
     for row in rows:
         by_server.setdefault(clean_name(row[6]), []).append(row[:6])
 
-    git_updated_tiles = set()
     for server, server_rows in by_server.items():
-        git_updated_tiles.update(draw_server(server, server_rows))
+        draw_server(server, server_rows)
     mapped_row_ids = [row[0] for row in rows]
     cursor.execute(
         f"DELETE FROM coordinates WHERE rowid IN ({','.join(map(str, mapped_row_ids))})"
@@ -137,32 +133,27 @@ def update_heatmap_tiles():
     conn.commit()
     conn.close()
 
+
+def git(*args, check=True):
+    return subprocess.run(
+        ["git", *args], cwd="tiles", check=check, capture_output=True, text=True
+    )
+
+
+def push_tiles():
+    """Backs up the tiles folder to GitHub. Kept separate from drawing so it never delays the map."""
     try:
-        tiles_dir = os.path.abspath("tiles")
-        for path in git_updated_tiles:
-            subprocess.run(["git", "add", path], cwd=tiles_dir, check=True)
-
-        commit_res = subprocess.run(
-            ["git", "commit", "--amend", "-m", "update map tiles"],
-            cwd=tiles_dir,
-            capture_output=True,
-            text=True,
-        )
-
-        if commit_res.returncode != 0:
-            subprocess.run(
-                ["git", "commit", "-m", "update map tiles"],
-                cwd=tiles_dir,
-                check=True,
-            )
-
-        subprocess.run(
-            ["git", "push", "-f", "origin", "main"], cwd=tiles_dir, check=True
-        )
-
+        if git("status", "--porcelain", "--", ".", ":!*.tmp").stdout:
+            git("add", "-A", "--", ".", ":!*.tmp")
+            if git("commit", "--amend", "-m", "update map tiles", check=False).returncode:
+                git("commit", "-m", "update map tiles")
+        head = git("rev-parse", "HEAD").stdout
+        pushed = git("rev-parse", "-q", "--verify", "origin/main", check=False).stdout
+        if head != pushed:  # also retries an earlier push that failed
+            git("push", "-f", "origin", "main")
     except subprocess.CalledProcessError as e:
-        print(f"Git routine failed: {e}")
-
+        print(f"Git routine failed: {e.stderr or e}")
 
 if __name__ == "__main__":
     update_heatmap_tiles()
+    push_tiles()

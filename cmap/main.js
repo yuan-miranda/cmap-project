@@ -8,7 +8,7 @@ const MAX_ZOOM = 6;
 const RESOLUTION = 131072;
 const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
-const POLL_INTERVAL_MS = 10_000;
+const POLL_INTERVAL_MS = 3_000;
 const EDGE_MARGIN = 64;
 
 const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];

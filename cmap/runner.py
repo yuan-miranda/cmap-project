@@ -1,15 +1,29 @@
 import os
-import subprocess
-import sys
+import threading
 import time
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SCRIPT_PATH = os.path.join(BASE_DIR, "update_map.py")
+from update_map import push_tiles, update_heatmap_tiles
+
+DRAW_INTERVAL_S = 2
+PUSH_INTERVAL_S = 60
+
+
+def push_forever():
+    while True:
+        try:
+            push_tiles()
+        except Exception as e:
+            print(f"Backup failed: {e}")
+        time.sleep(PUSH_INTERVAL_S)
+
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+threading.Thread(target=push_forever, daemon=True).start()
 
 while True:
     try:
-        subprocess.run([sys.executable, SCRIPT_PATH], cwd=BASE_DIR, check=True)
+        update_heatmap_tiles()
     except Exception as e:
         print(f"Update failed: {e}")
 
-    time.sleep(10)
+    time.sleep(DRAW_INTERVAL_S)

@@ -6,7 +6,7 @@ A live web map of where players have been on a Minecraft server.
 
 1. `cmap-fabric` (server-side mod) sends the positions of players who moved, every 2 seconds.
 2. `cmap/app.py` receives them and serves the web page, behind Caddy.
-3. `cmap/runner.py` runs `cmap/update_map.py` every 10 seconds, which draws heatmap tiles and pushes them to your tiles repo as a backup.
+3. `cmap/runner.py` runs `cmap/update_map.py` every 2 seconds, and pushes the tiles to your tiles repo once a minute as a backup.
 4. The web page loads tiles straight from your server.
 
 ## Server setup (Ubuntu)
