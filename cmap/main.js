@@ -54,6 +54,34 @@ function getCurrentDimension() {
     return localStorage.getItem('dimensionType') || 'overworld';
 }
 
+function getCurrentServer() {
+    return localStorage.getItem('serverName') || 'default';
+}
+
+/** Folder in the tiles repo; the default server lives at the top. */
+function getServerPrefix() {
+    const server = getCurrentServer();
+    return server === 'default' ? '' : `${server}/`;
+}
+
+async function initServerSelector() {
+    let servers = ['default'];
+    try {
+        const res = await fetch('/api/servers');
+        if (res.ok) servers = await res.json();
+    } catch { }
+    if (!servers.includes(getCurrentServer())) localStorage.removeItem('serverName');
+
+    const select = document.getElementById('serverName');
+    select.replaceChildren(...servers.map(name => new Option(name, name)));
+    select.value = getCurrentServer();
+    select.hidden = servers.length < 2;
+    select.addEventListener('change', () => {
+        localStorage.setItem('serverName', select.value);
+        document.getElementById('dimensionType').dispatchEvent(new Event('change')); // rebuilds the map
+    });
+}
+
 function isOnlineByTimestamp(last_seen) {
     return !!last_seen && (Date.now() / 1000 - last_seen) <= OFFLINE_THRESHOLD_S;
 }
@@ -218,7 +246,7 @@ const HeatmapTileLayer = L.GridLayer.extend({
         img.style.cssText = 'width:100%;height:100%;display:block;image-rendering:pixelated;';
         const tileX = coords.x - CENTER.x / TILE_SIZE;
         const tileZ = coords.y + CENTER.y / TILE_SIZE;
-        img.src = `${tileBaseUrl}/${this.options.dimension}/tile_${tileX}_${tileZ}.png`;
+        img.src = `${tileBaseUrl}/${getServerPrefix()}${this.options.dimension}/tile_${tileX}_${tileZ}.png`;
         img.onload = () => done(null, wrapper);
         img.onerror = () => { img.style.display = 'none'; done(null, wrapper); };
         wrapper.appendChild(img);
@@ -238,11 +266,11 @@ function addTileLayer(dimension) {
 const overviewOverlays = new Map();
 
 async function updateOverview() {
-    const target = map, dimension = getCurrentDimension(), base = tileBaseUrl;
+    const target = map, dimension = getCurrentDimension(), base = tileBaseUrl, root = getServerPrefix();
     let tiles = [];
     if (target.getZoom() < 0) {
         try {
-            const res = await fetch(`/api/tiles/${dimension}`);
+            const res = await fetch(`/api/tiles/${dimension}?server=${getCurrentServer()}`);
             if (!res.ok) return;
             tiles = await res.json();
         } catch { return; }
@@ -253,7 +281,7 @@ async function updateOverview() {
 
     const wanted = new Set();
     for (const [x, z] of tiles) {
-        const key = `${dimension}/tile_${x}_${z}.png`;
+        const key = `${root}${dimension}/tile_${x}_${z}.png`;
         const url = `${base}/${key}`;
         wanted.add(key);
         const existing = overviewOverlays.get(key);
@@ -525,9 +553,11 @@ function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, 
 
 async function fetchPlayerData() {
     try {
-        const res = await fetch('/api/players');
+        const server = getCurrentServer();
+        const res = await fetch(`/api/players?server=${server}`);
         if (!res.ok) return null;
         const all = await res.json();
+        if (server !== getCurrentServer()) return null; // switched while waiting
         return all.map(p => ({ ...p, online: isOnlineByTimestamp(p.last_seen) }));
     } catch {
         return null;
@@ -833,6 +863,7 @@ async function loadConfig() {
 document.addEventListener('DOMContentLoaded', async () => {
     await loadConfig();
     await resolveLatestSha();
+    await initServerSelector();
     initEventListeners();
     initDimensionSelector(); // triggers first map load + player fetch
     setTileOutlinesEnabled(tileOutlinesEnabled);

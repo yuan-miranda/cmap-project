@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +14,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -29,9 +32,27 @@ public class CmapFabric implements ModInitializer {
 	private final Map<UUID, Coordinates> lastKnownPlayerCoordinates = new HashMap<>();
 	private JsonArray coordinateBuffer = new JsonArray();
 
+	private String serverName = "default";
+
+	/** Reads config/cmap.json, creating it on first run. */
+	private void loadConfig() {
+		Path path = FabricLoader.getInstance().getConfigDir().resolve("cmap.json");
+		try {
+			if (Files.notExists(path)) {
+				JsonObject defaults = new JsonObject();
+				defaults.addProperty("server_name", serverName);
+				Files.writeString(path, GSON.toJson(defaults));
+			}
+			serverName = GSON.fromJson(Files.readString(path), JsonObject.class).get("server_name").getAsString();
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not read {}, using server name '{}': {}", path, serverName, e.getMessage());
+		}
+	}
+
 	@Override
 	public void onInitialize() {
-		LOGGER.info("[CmapFabric] Production tracker initialized and listening.");
+		loadConfig();
+		LOGGER.info("[CmapFabric] Production tracker initialized and listening as server '{}'.", serverName);
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -60,6 +81,7 @@ public class CmapFabric implements ModInitializer {
 			lastKnownPlayerCoordinates.put(uuid, new Coordinates(x, z, dimension));
 
 			JsonObject update = new JsonObject();
+			update.addProperty("server", serverName);
 			update.addProperty("player_name", player.getName().getString());
 			update.addProperty("x", x);
 			update.addProperty("z", z);

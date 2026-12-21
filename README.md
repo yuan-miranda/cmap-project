@@ -58,6 +58,16 @@ systemctl disable --now cmap-app cmap-runner
 
 Built for Minecraft 26.3.
 
+### Server names
+
+To keep several Minecraft servers separate, set a different name on each in `config/cmap.json` (created on first run), then restart it:
+
+```json
+{"server_name": "survival"}
+```
+
+Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/` in the tiles repo; `default` stays at the top. The website shows a server picker once a second server has data.
+
 ## Data
 
 The tiles repo holds:

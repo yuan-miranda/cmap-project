@@ -10,6 +10,7 @@ import re
 import urllib.parse
 import urllib.request
 import uvicorn
+from servers import DEFAULT, clean_name, prefix
 
 app = FastAPI()
 
@@ -24,7 +25,6 @@ app.add_middleware(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TILES_DIR = os.path.join(BASE_DIR, "tiles")
 DB_PATH = os.path.join(BASE_DIR, "coordinates.db")
-PLAYERS_JSON_PATH = os.path.join(BASE_DIR, "tiles", "players.json")
 
 conn = sqlite3.connect(DB_PATH)
 conn.execute("""
@@ -46,6 +46,10 @@ conn.execute("""
         timestamp   INTEGER
     )
 """)
+# Databases made before server names existed gain the column here
+for table in ("coordinates", "coordinates_log"):
+    if "server" not in [column[1] for column in conn.execute(f"PRAGMA table_info({table})")]:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN server TEXT DEFAULT 'default'")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -62,12 +66,12 @@ def get_sha():
 
 
 @app.get("/api/tiles/{dimension}")
-def list_tiles(dimension: str):
+def list_tiles(dimension: str, server: str = DEFAULT):
     """[x, z] of every tile that exists, so the zoomed-out page only requests those."""
     if dimension not in ("overworld", "nether", "the_end"):
         raise HTTPException(status_code=404, detail="Unknown dimension")
     try:
-        names = os.listdir(os.path.join(TILES_DIR, dimension))
+        names = os.listdir(os.path.join(TILES_DIR, prefix(clean_name(server)), dimension))
     except FileNotFoundError:
         return []
     matches = (re.fullmatch(r"tile_(-?\d+)_(-?\d+)\.png", name) for name in names)
@@ -84,23 +88,37 @@ def get_config():
     return {"user": owner, "repo": repo}
 
 
-def load_committed_players():
+@app.get("/api/servers")
+def list_servers():
+    """The default server, plus every folder in the tiles repo that has players."""
+    try:
+        names = sorted(os.listdir(TILES_DIR))
+    except FileNotFoundError:
+        names = []
+    return [DEFAULT] + [
+        name for name in names
+        if os.path.isfile(os.path.join(TILES_DIR, name, "players.json"))
+    ]
+
+
+def load_committed_players(server=DEFAULT):
+    path = f"{prefix(clean_name(server))}players.json"
     try:
         result = subprocess.check_output(
-            ["git", "show", "HEAD:players.json"], cwd=TILES_DIR, text=True
+            ["git", "show", f"HEAD:{path}"], cwd=TILES_DIR, text=True
         )
         return json.loads(result)
     except Exception:
         try:
-            with open(PLAYERS_JSON_PATH, "r", encoding="utf-8") as file:
+            with open(os.path.join(TILES_DIR, path), "r", encoding="utf-8") as file:
                 return json.load(file)
         except Exception:
             return []
 
 
 @app.get("/api/players")
-def get_players():
-    return load_committed_players()
+def get_players(server: str = DEFAULT):
+    return load_committed_players(server)
 
 @app.get("/tiles/players.json")
 def get_players_json():
@@ -128,13 +146,14 @@ async def receive_coordinates(request: Request):
             entry.get("z"),
             entry.get("dimension"),
             entry.get("timestamp"),
+            clean_name(entry.get("server")),
         )
         cursor.execute(
-            "INSERT INTO coordinates (player_name, x, z, dimension, timestamp) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO coordinates (player_name, x, z, dimension, timestamp, server) VALUES (?, ?, ?, ?, ?, ?)",
             values,
         )
         cursor.execute(
-            "INSERT INTO coordinates_log (player_name, x, z, dimension, timestamp) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO coordinates_log (player_name, x, z, dimension, timestamp, server) VALUES (?, ?, ?, ?, ?, ?)",
             values,
         )
     conn.commit()
