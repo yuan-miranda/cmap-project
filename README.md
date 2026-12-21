@@ -60,13 +60,13 @@ Built for Minecraft 26.3.
 
 ### Server names
 
-To keep several Minecraft servers separate, set a different name on each in `config/cmap.json` (created on first run), then restart it:
+Each world is kept separate under its world name. Many servers use the name `world`, so give each its own name in `config/cmap.json` (created on first run), then restart it:
 
 ```json
 {"server_name": "survival"}
 ```
 
-Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/` in the tiles repo; `default` stays at the top. The website shows a server picker once a second server has data.
+Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/` in the tiles repo; data sent without a name stays at the top, as `default`. The website shows a server picker once a second server has data.
 
 ## Data
 

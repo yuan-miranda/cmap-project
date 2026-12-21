@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
@@ -32,6 +33,7 @@ public class CmapFabric implements ModInitializer {
 	private final Map<UUID, Coordinates> lastKnownPlayerCoordinates = new HashMap<>();
 	private JsonArray coordinateBuffer = new JsonArray();
 
+	private String configuredName = ""; // from config/cmap.json; blank means use the world name
 	private String serverName = "default";
 
 	/** Reads config/cmap.json, creating it on first run. */
@@ -40,19 +42,28 @@ public class CmapFabric implements ModInitializer {
 		try {
 			if (Files.notExists(path)) {
 				JsonObject defaults = new JsonObject();
-				defaults.addProperty("server_name", serverName);
+				defaults.addProperty("server_name", configuredName);
 				Files.writeString(path, GSON.toJson(defaults));
 			}
-			serverName = GSON.fromJson(Files.readString(path), JsonObject.class).get("server_name").getAsString();
+			configuredName = GSON.fromJson(Files.readString(path), JsonObject.class).get("server_name").getAsString();
 		} catch (Exception e) {
-			LOGGER.warn("[CmapFabric] Could not read {}, using server name '{}': {}", path, serverName, e.getMessage());
+			LOGGER.warn("[CmapFabric] Could not read {}, using the world name: {}", path, e.getMessage());
 		}
 	}
 
 	@Override
 	public void onInitialize() {
 		loadConfig();
-		LOGGER.info("[CmapFabric] Production tracker initialized and listening as server '{}'.", serverName);
+		LOGGER.info("[CmapFabric] Production tracker initialized and listening.");
+
+		// Runs each time a world starts, so every singleplayer world gets its own name
+		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+			boolean unset = configuredName.isBlank() || configuredName.equals("default");
+			serverName = unset ? server.getWorldData().getLevelName() : configuredName;
+			lastKnownPlayerCoordinates.clear();
+			coordinateBuffer = new JsonArray();
+			LOGGER.info("[CmapFabric] Tracking as server '{}'.", serverName);
+		});
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
