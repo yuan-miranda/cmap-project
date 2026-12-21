@@ -13,9 +13,6 @@
 <body>
     <div id="map"></div>
 
-    <!-- test readout: remove when no longer needed -->
-    <div id="zoomDisplay" style="position:fixed;top:16px;left:16px;z-index:960;padding:6px 10px;border-radius:4px;background:rgba(30,30,30,0.92);color:#f4f4f4;font:12px sans-serif;"></div>
-
     <div class="coordinateDisplay">
         <select id="serverName" title="Server" hidden></select>
         <select id="dimensionType">
@@ -23,14 +20,12 @@
             <option value="nether">Nether</option>
             <option value="the_end">End</option>
         </select>
-        <p class="m-0">x: <span id="x">0</span> z: <span id="z">0</span> tile: <span id="tileX">0</span> <span
-                id="tileY">0</span></p>
-    </div>
-
-    <div class="urls">
-        <a href="https://github.com/yuan-miranda/cmap/" target="_blank" title="GitHub Repository">
-            <img src="images/Github.svg" alt="GitHub" style="width:32px;height:32px;">
-        </a>
+        <!-- position, tile, zoom -->
+        <p class="m-0">
+            <span class="readout readout-pos" title="Position"><span id="x">0</span>, <span id="z">0</span></span>
+            <span class="readout readout-tile" title="Tile"><span id="tileX">0</span>, <span id="tileY">0</span></span>
+            <span class="readout readout-zoom" title="Zoom" id="zoomDisplay">0</span>
+        </p>
     </div>
 
     <div class="player-panel" id="playerPanel">
@@ -69,6 +64,10 @@
         <button type="button" id="playerVisibilityBtn">
             <span class="ctx-label">Player Visibility</span>
             <span class="ctx-value">All</span>
+        </button>
+        <div class="ctx-divider"></div>
+        <button type="button" id="githubBtn">
+            <span class="ctx-label">GitHub</span>
         </button>
     </div>
 

@@ -333,7 +333,7 @@ function createMapInstance() {
     });
     map.on('move zoom', updateAllEdgeIndicators);
     const showZoom = () => {
-        document.getElementById('zoomDisplay').textContent = `zoom: ${map.getZoom()}`;
+        document.getElementById('zoomDisplay').textContent = map.getZoom();
         // Map icons are 16px, and 2px smaller for each level below 0 so they don't hide the trails
         document.documentElement.style.setProperty('--icon-size', `${16 + 2 * Math.min(map.getZoom(), 0)}px`);
     };
@@ -759,6 +759,7 @@ function createMapContextMenu(e) {
         link.remove();
         close();
     };
+    document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); close(); };

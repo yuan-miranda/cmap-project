@@ -59,19 +59,24 @@ body {
     backdrop-filter: blur(3px);
 }
 
-.coordinateDisplay p span {
-    width: 6ch;
+.readout {
     display: inline-block;
+    text-align: center;
     font-weight: 600;
-    margin-left: 0.2rem;
 }
 
-#tileX,
-#tileY {
-    width: 2ch;
-    min-width: 0;
+.readout + .readout {
+    margin-left: 10px;
+    padding-left: 10px;
+    border-left: 1px solid rgba(255, 255, 255, 0.18);
 }
 
+/* minimum widths stop the box from jumping as the numbers change */
+.readout-pos { min-width: 13ch; }
+.readout-tile { min-width: 8ch; }
+.readout-zoom { min-width: 4ch; }
+
+#serverName,
 #dimensionType {
     font-size: 12px;
     font-weight: 700;
@@ -88,23 +93,17 @@ body {
     appearance: none;
 }
 
+#serverName option,
 #dimensionType option {
     font-weight: normal;
     color: #fff;
     background: #1e1e1e;
 }
 
+#serverName:focus,
 #dimensionType:focus {
     outline: 1px solid rgba(255, 255, 255, 0.35);
     outline-offset: 1px;
-}
-
-.urls {
-    position: fixed;
-    bottom: 0;
-    right: 0;
-    margin: 0 16px 16px 0;
-    z-index: 930;
 }
 
 img {
