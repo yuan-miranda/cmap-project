@@ -68,6 +68,11 @@ if ! git -C "$TILES_DIR" rev-parse -q --verify HEAD >/dev/null; then
     git -C "$TILES_DIR" push -q -u origin main
 fi
 
+echo "== Downloading archived maps"
+[ -d "$APP_DIR/archives/stier-v1/.git" ] ||
+    git clone -q --depth 1 https://github.com/yuan-miranda/tiles "$APP_DIR/archives/stier-v1" ||
+    echo "Could not download the STIER v1 archive; run setup again to retry."
+
 echo "== Installing services"
 for name in app runner; do
     cat > "/etc/systemd/system/cmap-$name.service" <<EOF

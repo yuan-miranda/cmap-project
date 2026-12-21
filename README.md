@@ -84,6 +84,10 @@ A block gets one shade darker each time a position is recorded on it. Unvisited 
 
 Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 25, 0. The steps are small at first, so lightly walked areas stay light, and larger towards black. To change them, edit `HEATMAP_SCALES` in `cmap/update_map.py`. Blocks already drawn keep their color until visited again.
 
+## Archived maps
+
+**STIER v1** is a finished map from [yuan-miranda/tiles](https://github.com/yuan-miranda/tiles). `setup.sh` downloads it to `cmap/archives/stier-v1`. It is read-only: it takes no new positions and cannot be deleted from the website.
+
 ## Delete a map
 
 Right-click the map and choose **Delete Map**. It removes the selected server's tiles, players and CSV logs in every dimension. The database keeps its history.

@@ -3,6 +3,8 @@ import re
 
 DEFAULT = "default"
 RESERVED = {"overworld", "nether", "the_end", "logs"}
+# Finished maps, kept read-only in archives/<name>/ (setup.sh downloads them)
+ARCHIVES = {"stier-v1"}
 
 
 def clean_name(name):

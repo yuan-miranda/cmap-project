@@ -11,7 +11,7 @@ import re
 import urllib.parse
 import urllib.request
 import uvicorn
-from servers import DEFAULT, clean_name, prefix
+from servers import ARCHIVES, DEFAULT, clean_name, prefix
 
 app = FastAPI()
 
@@ -25,7 +25,16 @@ app.add_middleware(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TILES_DIR = os.path.join(BASE_DIR, "tiles")
+ARCHIVES_DIR = os.path.join(BASE_DIR, "archives")
 DB_PATH = os.path.join(BASE_DIR, "coordinates.db")
+
+
+def server_folder(server):
+    """Where a server's tiles and players are: the live tiles repo, or a read-only archive."""
+    server = clean_name(server)
+    if server in ARCHIVES:
+        return os.path.join(ARCHIVES_DIR, server)
+    return os.path.join(TILES_DIR, prefix(server))
 
 conn = sqlite3.connect(DB_PATH)
 conn.execute("""
@@ -62,7 +71,7 @@ def list_tiles(dimension: str, server: str = DEFAULT):
     """[x, z, version] of every tile. The version changes whenever the tile is redrawn."""
     if dimension not in ("overworld", "nether", "the_end"):
         raise HTTPException(status_code=404, detail="Unknown dimension")
-    folder = os.path.join(TILES_DIR, prefix(clean_name(server)), dimension)
+    folder = os.path.join(server_folder(server), dimension)
     try:
         entries = list(os.scandir(folder))
     except FileNotFoundError:
@@ -81,14 +90,19 @@ def list_servers():
         names = sorted(os.listdir(TILES_DIR))
     except FileNotFoundError:
         names = []
-    return [DEFAULT] + [
+    live = [
         name for name in names
-        if os.path.isfile(os.path.join(TILES_DIR, name, "players.json"))
+        if name not in ARCHIVES and os.path.isfile(os.path.join(TILES_DIR, name, "players.json"))
     ]
+    archived = [
+        name for name in sorted(ARCHIVES)
+        if os.path.isfile(os.path.join(server_folder(name), "players.json"))
+    ]
+    return [DEFAULT] + live + archived
 
 
 def load_players(server=DEFAULT):
-    path = os.path.join(TILES_DIR, prefix(clean_name(server)), "players.json")
+    path = os.path.join(server_folder(server), "players.json")
     try:
         with open(path, "r", encoding="utf-8") as file:
             return json.load(file)
@@ -108,8 +122,11 @@ def get_players_json():
 @app.get("/tiles/{path:path}")
 def get_tile(path: str):
     pattern = r"([a-z0-9_-]+/)?(overworld|nether|the_end)/tile_-?\d+_-?\d+\.png"
-    full_path = os.path.join(TILES_DIR, path)
-    if not re.fullmatch(pattern, path) or not os.path.isfile(full_path):
+    if not re.fullmatch(pattern, path):
+        raise HTTPException(status_code=404, detail="No such tile")
+    server, _, rest = path.partition("/")
+    full_path = os.path.join(server_folder(server), rest) if server in ARCHIVES else os.path.join(TILES_DIR, path)
+    if not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="No such tile")
     # The page adds ?v=<version>, so a given URL never changes content
     return FileResponse(full_path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
@@ -133,6 +150,8 @@ def delete_map(body: dict):
         time.sleep(1)  # slows down guessing
         raise HTTPException(status_code=403, detail="Wrong password")
     server = clean_name(body.get("server"))
+    if server in ARCHIVES:
+        raise HTTPException(status_code=400, detail="Archived maps cannot be deleted")
     conn = sqlite3.connect(DB_PATH, timeout=15)
     with conn:
         conn.execute("INSERT OR IGNORE INTO deletions (server) VALUES (?)", (server,))
@@ -155,6 +174,8 @@ async def receive_coordinates(request: Request):
     conn = sqlite3.connect(DB_PATH, timeout=15)
     cursor = conn.cursor()
     for entry in data:
+        if clean_name(entry.get("server")) in ARCHIVES:
+            continue  # archived maps take no new positions
         values = (
             entry.get("player_name"),
             entry.get("x"),

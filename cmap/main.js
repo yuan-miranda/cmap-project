@@ -48,6 +48,9 @@ function getCurrentDimension() {
     return localStorage.getItem('dimensionType') || 'overworld';
 }
 
+// Finished maps: shown under their own title, and cannot be deleted
+const ARCHIVE_LABELS = { 'stier-v1': 'STIER v1' };
+
 function getCurrentServer() {
     return localStorage.getItem('serverName') || 'default';
 }
@@ -67,7 +70,7 @@ async function initServerSelector() {
     if (!servers.includes(getCurrentServer())) localStorage.removeItem('serverName');
 
     const select = document.getElementById('serverName');
-    select.replaceChildren(...servers.map(name => new Option(name, name)));
+    select.replaceChildren(...servers.map(name => new Option(ARCHIVE_LABELS[name] ?? name, name)));
     select.value = getCurrentServer();
     select.hidden = servers.length < 2;
     select.addEventListener('change', () => {
@@ -813,6 +816,9 @@ function createMapContextMenu(e) {
         close();
     };
     document.getElementById('deleteMapBtn').querySelector('.ctx-value').textContent = getCurrentServer();
+    const deleteBtn = document.getElementById('deleteMapBtn');
+    const archived = getCurrentServer() in ARCHIVE_LABELS;
+    deleteBtn.style.display = deleteBtn.previousElementSibling.style.display = archived ? 'none' : '';
     document.getElementById('deleteMapBtn').onclick = () => { close(); openDeleteDialog(); };
     const solidBtn = document.getElementById('solidTrailsBtn');
     solidBtn.querySelector('.ctx-value').textContent = document.body.classList.contains('solid-trails') ? 'On' : 'Off';
