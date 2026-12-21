@@ -127,15 +127,62 @@ def slots(stacks, used, size, start=0):
 def read_stats(data):
     stats = json.loads(data).get("stats", {})
     custom = stats.get("minecraft:custom", {})
-    moved = ("walk", "sprint", "swim", "fly", "aviate", "boat", "horse", "minecart")
+
+    def short(key):
+        return key.split(":")[-1].replace("_", " ")
+
+    def count(name):
+        return custom.get(f"minecraft:{name}", 0)
+
+    def km(*ways):
+        return round(sum(count(f"{way}_one_cm") for way in ways) / 100000, 1)
+
+    def top(group):
+        values = stats.get(f"minecraft:{group}", {})
+        if not values:
+            return None
+        key = max(values, key=values.get)
+        return [short(key), values[key]]
+
     return {
-        "hours": round(custom.get("minecraft:play_time", 0) / 72000, 1),
-        "deaths": custom.get("minecraft:deaths", 0),
-        "kills": custom.get("minecraft:mob_kills", 0),
+        "hours": round(count("play_time") / 72000, 1),
+        "deaths": count("deaths"),
+        "kills": count("mob_kills"),
         "mined": sum(stats.get("minecraft:mined", {}).values()),
-        "km": round(sum(custom.get(f"minecraft:{m}_one_cm", 0) for m in moved) / 100000, 1),
+        "km": km("walk", "sprint", "crouch", "swim", "fly", "aviate", "boat", "horse", "minecart"),
+        "pvp": count("player_kills"),
+        "crafted": sum(stats.get("minecraft:crafted", {}).values()),
+        "topMined": top("mined"),
+        "topUsed": top("used"),
+        "topCrafted": top("crafted"),
+        "topKilled": top("killed"),
+        "killedBy": top("killed_by"),
+        "dealt": round(count("damage_dealt") / 10),  # stored as tenths of a health point
+        "taken": round(count("damage_taken") / 10),
+        "foot": km("walk", "sprint", "crouch"),
+        "elytra": km("aviate"),
+        "boat": km("boat"),
+        "horse": km("horse"),
+        "jumps": count("jump"),
+        "sleeps": count("sleep_in_bed"),
+        "trades": count("traded_with_villager"),
+        "bred": count("animals_bred"),
+        "fish": count("fish_caught"),
+        "alive": round(count("time_since_death") / 72000, 1),
     }
 
+
+def count_advancements(data):
+    # recipe unlocks are saved as advancements too, but are not real ones
+    return sum(1 for key, value in json.loads(data).items()
+               if isinstance(value, dict) and value.get("done") and ":recipes/" not in key)
+
+
+def place(position, dimension):
+    if not position or len(position) < 3:
+        return None
+    where = str(dimension or "minecraft:overworld").split(":")[-1].replace("_", " ").removeprefix("the ")
+    return f"{int(position[0] // 1)}, {int(position[1] // 1)}, {int(position[2] // 1)} ({where})"
 
 def extract_textures(used):
     """Finds each item's picture through the game's item and model files."""
@@ -216,7 +263,12 @@ def main():
             # older files keep armour in the inventory under slots 100-103 and -106
             for slot, key in ((100, "feet"), (101, "legs"), (102, "chest"), (103, "head"), (-106, "offhand")):
                 worn.setdefault(key, next((s for s in inventory if s.get("Slot") == slot), {}))
+            advancements_path = f"{root}advancements/{player_id}.json"
+            death = data.get("LastDeathLocation", {})
             players.append({
+                "advancements": count_advancements(archive.read(advancements_path)) if advancements_path in files else 0,
+                "lastSeenAt": place(data.get("Pos"), data.get("Dimension")),
+                "diedAt": place(death.get("pos"), death.get("dimension")),
                 "uuid": player_id,
                 "name": names.get(player_id) or data.get("bukkit", {}).get("lastKnownName"),
                 "level": data.get("XpLevel", 0),

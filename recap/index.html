@@ -12,7 +12,12 @@
     #reset { margin-left: auto; }
     button:disabled { opacity: 0.4; cursor: default; }
     #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
-    .card { display: flex; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
+    #totals { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 14px; color: #aaa; }
+    #totals b { color: #fff; }
+    .more { flex-basis: 100%; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 12px; }
+    .more dt { color: #aaa; }
+    .more dd { margin: 0; overflow-wrap: anywhere; }
+    .card { flex-wrap: wrap; align-content: flex-start; display: flex; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
     .who { width: 112px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
     .nametag { max-width: 100%; margin-bottom: 4px; padding: 1px 5px; background: rgba(0, 0, 0, 0.45); color: #fff; font: 12px Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .head { width: 64px; height: 64px; image-rendering: pixelated; }
@@ -35,6 +40,13 @@
         <option value="mined">Most mined</option>
         <option value="kills">Most kills</option>
         <option value="km">Farthest travelled</option>
+        <option value="pvp">Most player kills</option>
+        <option value="advancements">Most advancements</option>
+        <option value="elytra">Most elytra distance</option>
+        <option value="trades">Most villager trades</option>
+        <option value="fish">Most fish caught</option>
+        <option value="jumps">Most jumps</option>
+        <option value="alive">Longest since last death</option>
         <option value="name">Name</option>
     </select>
     <button id="prev">Previous</button>
@@ -42,6 +54,7 @@
     <button id="next">Next</button>
     <button id="reset">Reset</button>
 </header>
+<div id="totals"></div>
 <main id="grid"></main>
 
 <script src="data.js"></script>
@@ -91,6 +104,44 @@ function items(list) {
     return grid;
 }
 
+const number = value => value.toLocaleString();
+
+function details(player) {
+    const best = pair => pair && `${pair[0]} (${number(pair[1])})`;
+    const list = el('dl', 'more');
+    for (const [label, value] of [
+        ['Most mined', best(player.topMined)],
+        ['Most used', best(player.topUsed)],
+        ['Most crafted', best(player.topCrafted)],
+        ['Most killed', best(player.topKilled)],
+        ['Killed most by', best(player.killedBy)],
+        ['Player kills', number(player.pvp)],
+        ['Damage dealt / taken', `${number(player.dealt)} / ${number(player.taken)}`],
+        ['On foot / elytra', `${player.foot} km / ${player.elytra} km`],
+        ['Boat / horse', `${player.boat} km / ${player.horse} km`],
+        ['Items crafted', number(player.crafted)],
+        ['Jumps / sleeps', `${number(player.jumps)} / ${number(player.sleeps)}`],
+        ['Trades / bred / fish', `${number(player.trades)} / ${number(player.bred)} / ${number(player.fish)}`],
+        ['Advancements', player.advancements],
+        ['Since last death', `${player.alive} h played`],
+        ['Last position', player.lastSeenAt],
+        ['Last death', player.diedAt],
+    ]) {
+        list.append(el('dt', '', label), el('dd', '', value ?? '-'));
+    }
+    return list;
+}
+
+function showTotals() {
+    const sum = key => Math.round(window.RECAP.players.reduce((total, p) => total + p[key], 0));
+    for (const [label, key] of [['hours played', 'hours'], ['blocks mined', 'mined'], ['mob kills', 'kills'],
+        ['player kills', 'pvp'], ['deaths', 'deaths'], ['km travelled', 'km'], ['jumps', 'jumps']]) {
+        const item = el('span');
+        item.append(el('b', '', number(sum(key))), ` ${label}`);
+        $('totals').append(item);
+    }
+}
+
 function card(player) {
     const who = el('div', 'who');
     const head = el('img', 'head');
@@ -110,7 +161,7 @@ function card(player) {
     bag.append(el('div', 'label', `Ender chest (${player.ender.filter(Boolean).length})`), items(player.ender));
 
     const box = el('section', 'card');
-    box.append(who, bag);
+    box.append(who, bag, details(player));
     return box;
 }
 
@@ -143,6 +194,7 @@ $('reset').addEventListener('click', () => {
     render();
     scrollTo(0, 0);
 });
+if (window.RECAP) showTotals();
 render();
 </script>
 </body>
