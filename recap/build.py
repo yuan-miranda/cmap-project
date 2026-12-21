@@ -147,10 +147,17 @@ def convert_item(stack, used):
     if enchantments:
         levels = enchantments.get("levels", enchantments)
         item["ench"] = [f"{key.split(':')[-1].replace('_', ' ')} {level}" for key, level in levels.items()]
-    inside = [s.get("item", {}) for s in components.get("minecraft:container", [])]
-    inside += components.get("minecraft:bundle_contents", [])
-    if inside:
-        item["inside"] = [f"{s.get('count', 1)}x {s.get('id', '?').split(':')[-1].replace('_', ' ')}" for s in inside]
+    # shulker boxes keep each stack in its slot; bundles are just a list
+    boxed = components.get("minecraft:container", [])
+    bundled = components.get("minecraft:bundle_contents", [])
+    if boxed or bundled:
+        inside = [None] * 27
+        for entry in boxed:
+            if 0 <= entry.get("slot", -1) < 27:
+                inside[entry["slot"]] = convert_item(entry.get("item", {}), used)
+        if bundled:
+            inside = [convert_item(stack, used) for stack in bundled]
+        item["inside"] = inside
     return item
 
 
