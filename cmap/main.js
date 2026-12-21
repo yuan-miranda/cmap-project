@@ -200,15 +200,15 @@ function makePlayerIcon(playerName, { online = true, followed = false } = {}) {
 
 const compassIcon = makeLeafletIcon('images/Compass.png');
 
-// Builds saved from STIER v1 that can be viewed in 3D
+// Builds saved from STIER v1 that can be viewed in 3D, each rendered as its own map
 const BUILDS_3D = [
-    { name: 'Castle compound', x: 750, z: 1300 },
-    { name: 'Main town', x: 240, z: -1460 },
-    { name: 'West island', x: -816, z: -1600 },
-    { name: 'South islands', x: -500, z: -1260 },
-    { name: 'North fortress', x: -480, z: -4128 },
-    { name: 'Cherry grove village', x: 1130, z: 1470 },
-    { name: 'Hilltop halls', x: 1590, z: 1660 },
+    { map: 'castle', name: 'Castle compound', x: 750, z: 1300 },
+    { map: 'town', name: 'Main town', x: 240, z: -1460 },
+    { map: 'west', name: 'West island', x: -816, z: -1600 },
+    { map: 'south', name: 'South islands', x: -500, z: -1260 },
+    { map: 'north', name: 'North fortress', x: -480, z: -4128 },
+    { map: 'cherry', name: 'Cherry grove village', x: 1130, z: 1470 },
+    { map: 'hilltop', name: 'Hilltop halls', x: 1590, z: 1660 },
 ];
 
 /** Pins the saved builds on STIER v1, once the 3D render is on the server. */
@@ -221,9 +221,9 @@ async function add3dPins() {
     if (target !== map) return; // the map was rebuilt while waiting
 
     const icon = L.divIcon({ className: 'pin-3d', html: '<span>3D</span>', iconSize: [28, 28], iconAnchor: [14, 28] });
-    for (const { name, x, z } of BUILDS_3D) {
+    for (const { map: id, name, x, z } of BUILDS_3D) {
         L.marker([CENTER.y - z, CENTER.x + x], { icon, title: `${name} (open in 3D)` })
-            .on('click', () => window.open(`/3d/#stier:${x}:80:${z}:300:0:0.9:0:0:perspective`, '_blank', 'noopener'))
+            .on('click', () => window.open(`/3d/#${id}:${x}:80:${z}:300:0:0.9:0:0:perspective`, '_blank', 'noopener'))
             .addTo(target);
     }
 }
