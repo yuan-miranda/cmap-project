@@ -213,11 +213,70 @@ async function add3dPins() {
     try {
         if (!(await fetch('/3d/settings.json')).ok) return;
     } catch { return; }
+    let saved = [];
+    try {
+        const res = await fetch(`/api/pins?server=${encodeURIComponent(getCurrentServer())}`);
+        if (res.ok) saved = await res.json();
+    } catch { /* the built-in pins still show */ }
     if (target !== map) return; // the map was rebuilt while waiting
 
-    // map-icon sizes the dot like the compass at every zoom level
-    const icon = L.divIcon({ className: 'map-icon pin-3d', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    for (const build of BUILDS_3D) addBuildPin(build, icon, target);
+    for (const pin of saved) addBuildPin(pinToBuild(pin), pin3dIcon(), target);
+    for (const build of BUILDS_3D) addBuildPin(build, pin3dIcon(), target);
+}
+
+// map-icon sizes the dot like the compass at every zoom level
+function pin3dIcon() {
+    return L.divIcon({ className: 'map-icon pin-3d', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
+}
+
+function pinToBuild({ name, x, z }) {
+    return { map: 'stier', name, x, z, distance: 400 };
+}
+
+// The pinning password, kept only in this page: a reload or closing the tab forgets it
+let pinPassword = '';
+
+/** Asks for a name (and the password, unless it was already typed) and pins that spot. */
+function openPinDialog(x, z) {
+    const dialog = document.getElementById('pinDialog');
+    const nameInput = document.getElementById('pinName');
+    const passwordInput = document.getElementById('pinPassword');
+    const status = document.getElementById('pinStatus');
+    document.getElementById('pinCoords').textContent = `${x}, ${z}`;
+    nameInput.value = '';
+    passwordInput.value = '';
+    passwordInput.required = !pinPassword;
+    passwordInput.style.display = pinPassword ? 'none' : '';
+    status.textContent = '';
+    document.getElementById('pinCancel').onclick = () => dialog.close();
+    document.getElementById('pinForm').onsubmit = async (event) => {
+        event.preventDefault();
+        const password = pinPassword || passwordInput.value;
+        status.textContent = 'Adding...';
+        try {
+            const res = await fetch('/api/pins', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ server: getCurrentServer(), password, name: nameInput.value, x, z }),
+            });
+            if (!res.ok) {
+                if (res.status === 403) {
+                    pinPassword = '';
+                    passwordInput.style.display = '';
+                    passwordInput.required = true;
+                    passwordInput.value = '';
+                }
+                status.textContent = res.status === 403 ? 'Wrong password' : 'Could not add the pin';
+                return;
+            }
+            pinPassword = password;
+            addBuildPin(pinToBuild(await res.json()), pin3dIcon(), map);
+            dialog.close();
+        } catch {
+            status.textContent = 'Could not reach the server';
+        }
+    };
+    dialog.showModal();
 }
 
 /** A dot that opens a preview of the build where you click it, like the right-click menu. */
@@ -1008,6 +1067,9 @@ function createMapContextMenu(e) {
         localStorage.setItem('solidTrails', String(document.body.classList.toggle('solid-trails')));
         close();
     };
+    const pinBtn = document.getElementById('addPinBtn');
+    pinBtn.style.display = getCurrentServer() === 'stier-v1' && getCurrentDimension() === 'overworld' ? '' : 'none';
+    pinBtn.onclick = () => { close(); openPinDialog(mc_x, mc_z); };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };

@@ -65,6 +65,16 @@ for table in ("coordinates", "coordinates_log"):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN server TEXT DEFAULT 'default'")
 # Maps waiting to be deleted; runner.py does it, so deleting never collides with drawing
 conn.execute("CREATE TABLE IF NOT EXISTS deletions (server TEXT PRIMARY KEY)")
+# Pins on the map that open the 3D view of a base
+conn.execute("""
+    CREATE TABLE IF NOT EXISTS pins (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        server TEXT,
+        name   TEXT,
+        x      INTEGER,
+        z      INTEGER
+    )
+""")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -147,11 +157,43 @@ def read_secret():
         return "qqqq"
 
 
-@app.post("/api/delete-map")
-def delete_map(body: dict):
+def check_password(body):
     if not hmac.compare_digest(str(body.get("password", "")).encode(), read_secret().encode()):
         time.sleep(1)  # slows down guessing
         raise HTTPException(status_code=403, detail="Wrong password")
+
+
+@app.get("/api/pins")
+def list_pins(server: str = DEFAULT):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    rows = conn.execute("SELECT id, name, x, z FROM pins WHERE server = ? ORDER BY id", (clean_name(server),)).fetchall()
+    conn.close()
+    return [{"id": id, "name": name, "x": x, "z": z} for id, name, x, z in rows]
+
+
+@app.post("/api/pins")
+def add_pin(body: dict):
+    check_password(body)
+    name = " ".join(str(body.get("name", "")).split())[:60]
+    try:
+        x, z = int(body["x"]), int(body["z"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Bad coordinates")
+    if not name or abs(x) > 30_000_000 or abs(z) > 30_000_000:
+        raise HTTPException(status_code=400, detail="Bad pin")
+    server = clean_name(body.get("server"))
+    if server in ARCHIVES:
+        raise HTTPException(status_code=400, detail="Archived maps cannot be changed")
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        cursor = conn.execute("INSERT INTO pins (server, name, x, z) VALUES (?, ?, ?, ?)", (server, name, x, z))
+    conn.close()
+    return {"id": cursor.lastrowid, "name": name, "x": x, "z": z}
+
+
+@app.post("/api/delete-map")
+def delete_map(body: dict):
+    check_password(body)
     server = clean_name(body.get("server"))
     if server in ARCHIVES:
         raise HTTPException(status_code=400, detail="Archived maps cannot be deleted")
