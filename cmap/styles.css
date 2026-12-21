@@ -452,7 +452,7 @@ img {
 
 /* Solid Black: drawn pixels turn black whatever their shade; empty ones stay transparent */
 .solid-trails img[data-tile],
-.solid-trails img.leaflet-image-layer {
+.solid-trails canvas.overview-tile {
     filter: brightness(0);
 }
 

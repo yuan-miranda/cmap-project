@@ -143,7 +143,8 @@ async function fetchAvatarAsync(playerName) {
     try {
         if (isBedrock) {
             const bedrockUrl = await fetchBedrockHeadUrl(lookupName);
-            if (bedrockUrl) resolvedAvatarUrls.set(playerName, bedrockUrl);
+            // remember a miss too, or it is looked up again on every poll
+            resolvedAvatarUrls.set(playerName, bedrockUrl ?? 'images/Player.png');
         } else {
             resolvedAvatarUrls.set(playerName, javaUrl);
         }
@@ -259,34 +260,80 @@ const HeatmapTileLayer = L.GridLayer.extend({
 function addTileLayer(dimension) {
     if (tileLayer) map.removeLayer(tileLayer);
     tileLayer = new HeatmapTileLayer({ dimension }).addTo(map);
+    overviewLayer?.remove();
+    overviewLayer = new OverviewLayer({ dimension })
+        .on('tileunload', ({ tile }) => { tile.unloaded = true; })
+        .addTo(map);
     applyTileOutlineState();
 }
 
-// Zoomed out past 0, a grid would request thousands of empty tiles. Instead, place
-// only the tiles that exist, scaled down by the browser. No extra copies are stored.
-const overviewOverlays = new Map();
+// Zoomed out past 0, each screen-sized canvas draws the tiles it covers, shrunk to their
+// on-screen size. Only tiles in view are loaded, and no full-size copies are kept.
+const MAX_SHRINK_JOBS = 8;
+let shrinkJobs = 0;
+const shrinkQueue = [];
+
+function runShrinkQueue() {
+    while (shrinkJobs < MAX_SHRINK_JOBS && shrinkQueue.length) {
+        shrinkJobs++;
+        shrinkQueue.shift()().finally(() => { shrinkJobs--; runShrinkQueue(); });
+    }
+}
+
+/** Draws every tile under this canvas that is new or has changed since it was last drawn. */
+function paintOverview(canvas, dimension) {
+    const { coords, drawn } = canvas;
+    const span = 2 ** -coords.z; // world tiles along each side
+    const size = TILE_SIZE / span; // screen pixels per world tile
+    const firstX = coords.x * span - CENTER.x / TILE_SIZE;
+    const firstZ = coords.y * span + CENTER.y / TILE_SIZE;
+    for (let col = 0; col < span; col++) {
+        for (let row = 0; row < span; row++) {
+            const key = tileKey(dimension, firstX + col, firstZ + row);
+            const version = tileVersions.get(key);
+            if (!version || drawn.get(key) === version) continue;
+            drawn.set(key, version);
+            const url = tileUrl(key);
+            shrinkQueue.push(async () => {
+                if (canvas.unloaded || drawn.get(key) !== version) return;
+                try {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error(res.status);
+                    const bitmap = await createImageBitmap(await res.blob(),
+                        { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
+                    if (drawn.get(key) === version) {
+                        const context = canvas.getContext('2d');
+                        context.clearRect(col * size, row * size, size, size);
+                        context.drawImage(bitmap, col * size, row * size);
+                    }
+                    bitmap.close();
+                } catch {
+                    drawn.delete(key); // try again on the next refresh
+                }
+            });
+        }
+    }
+    runShrinkQueue();
+}
+
+const OverviewLayer = L.GridLayer.extend({
+    options: { tileSize: TILE_SIZE, dimension: 'overworld', minZoom: MIN_ZOOM, maxZoom: -1 },
+    createTile(coords) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'overview-tile';
+        canvas.width = canvas.height = TILE_SIZE;
+        canvas.coords = coords;
+        canvas.drawn = new Map();
+        paintOverview(canvas, this.options.dimension);
+        return canvas;
+    },
+});
+
+let overviewLayer = null;
 
 function updateOverview() {
-    const visible = map.getZoom() < 0;
-    const root = `${getServerPrefix()}${getCurrentDimension()}/`;
-    const wanted = new Set();
-    for (const key of visible ? tileVersions.keys() : []) {
-        if (!key.startsWith(root)) continue;
-        wanted.add(key);
-        const url = tileUrl(key);
-        const existing = overviewOverlays.get(key);
-        if (existing) {
-            if (existing._url !== url) existing.setUrl(url);
-            continue;
-        }
-        const [, x, z] = key.match(/tile_(-?\d+)_(-?\d+)\.png$/).map(Number);
-        const west = CENTER.x + x * TILE_SIZE, north = CENTER.y - z * TILE_SIZE;
-        const bounds = [[north - TILE_SIZE, west], [north, west + TILE_SIZE]];
-        overviewOverlays.set(key, L.imageOverlay(url, bounds).addTo(map));
-    }
-    for (const [key, overlay] of overviewOverlays) {
-        if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
-    }
+    if (!overviewLayer) return;
+    for (const { el } of Object.values(overviewLayer._tiles)) paintOverview(el, overviewLayer.options.dimension);
 }
 // Lines around the tiles that exist. Grid on: a box per tile. Grid off: only the outer border.
 let tileGridLayer = null;
@@ -364,8 +411,6 @@ function createMapInstance() {
         document.documentElement.style.setProperty('--icon-size', `${16 + 2 * Math.min(map.getZoom(), 0)}px`);
     };
     map.on('zoomend', showZoom);
-    overviewOverlays.clear(); // any old ones belonged to the previous map
-    map.on('zoomend', updateOverview);
     showZoom();
 }
 
@@ -516,7 +561,8 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
 function refreshPlayerMarkerAppearance(name) {
     const entry = playerMarkers[name];
     if (!entry) return;
-    entry.marker.setIcon(makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name }));
+    const icon = makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name });
+    if (entry.marker.options.icon !== icon) entry.marker.setIcon(icon); // setIcon rebuilds the element
     applyMarkerTitle(entry.marker, name);
 }
 
@@ -552,8 +598,7 @@ function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, 
         }
         refreshPlayerMarkerAppearance(playerName);
         removeEdgeIndicator(playerName);
-        updatePlayerPanel();
-        return;
+        return; // updatePlayerMarkers refreshes the panel once, after all players
     }
 
     // Player is in the current dimension
