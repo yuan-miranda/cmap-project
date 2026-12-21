@@ -1,0 +1,8 @@
+# other people's data and Mojang's textures: keep them off GitHub
+data.js
+textures/
+*cache*.json
+whitelist.json
+ops.json
+names.txt
+*.zip

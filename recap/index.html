@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recap</title>
+<style>
+    body { margin: 0; padding: 16px; background: #1b1b1b; color: #e8e8e8; font: 13px system-ui, sans-serif; }
+    header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+    input, select, button { font: inherit; padding: 6px 10px; border-radius: 4px; border: 1px solid #444; background: #2b2b2b; color: #fff; }
+    button { cursor: pointer; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+    .card { display: flex; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
+    .who { width: 96px; flex-shrink: 0; overflow-wrap: anywhere; }
+    .head { width: 64px; height: 64px; image-rendering: pixelated; }
+    .stats { margin-top: 6px; color: #aaa; font-size: 12px; line-height: 1.5; }
+    .items { display: grid; grid-template-columns: repeat(9, 24px); gap: 2px; margin-bottom: 6px; }
+    .slot { position: relative; width: 24px; height: 24px; background: #404040; display: flex; align-items: center; justify-content: center; }
+    .slot img { width: 20px; height: 20px; object-fit: cover; object-position: top; image-rendering: pixelated; }
+    .slot .text { font-size: 7px; line-height: 7px; text-align: center; overflow: hidden; max-height: 22px; word-break: break-all; }
+    .slot .count { position: absolute; right: 1px; bottom: -2px; font-size: 10px; font-weight: 700; text-shadow: 1px 1px 1px #000; }
+    .slot.ench { box-shadow: inset 0 0 0 1px #b58cff; }
+    summary { cursor: pointer; color: #aaa; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+    <input type="search" id="search" placeholder="Search name">
+    <select id="sort">
+        <option value="hours">Most played</option>
+        <option value="deaths">Most deaths</option>
+        <option value="mined">Most mined</option>
+        <option value="kills">Most kills</option>
+        <option value="km">Farthest travelled</option>
+        <option value="name">Name</option>
+    </select>
+    <label><input type="checkbox" id="named" checked> Named players only</label>
+    <button id="prev">Previous</button>
+    <span id="page"></span>
+    <button id="next">Next</button>
+</header>
+<main id="grid"></main>
+
+<script src="data.js"></script>
+<script>
+const PAGE_SIZE = 60;
+const $ = id => document.getElementById(id);
+let page = 0;
+
+// built with elements, never HTML strings: names and item names come from players
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+function slot(item) {
+    const box = el('div', 'slot');
+    if (!item) return box;
+    const label = item.id.split(':').pop().replaceAll('_', ' ');
+    box.title = [item.name ? `${item.name} (${label})` : label, ...(item.ench ?? []), ...(item.inside ?? [])].join('\n');
+    if (item.ench) box.classList.add('ench');
+    if (window.RECAP.textures[item.id]) {
+        const img = el('img');
+        img.loading = 'lazy';
+        img.src = `textures/${item.id}.png`;
+        box.append(img);
+    } else {
+        box.append(el('span', 'text', label));
+    }
+    if (item.n > 1) box.append(el('span', 'count', item.n));
+    return box;
+}
+
+function items(list) {
+    const grid = el('div', 'items');
+    grid.append(...list.map(slot));
+    return grid;
+}
+
+function card(player) {
+    const who = el('div', 'who');
+    const head = el('img', 'head');
+    head.loading = 'lazy';
+    head.src = `https://mc-heads.net/avatar/${encodeURIComponent(player.name ?? 'MHF_Steve')}/64`;
+    const stats = el('div', 'stats');
+    for (const line of [`${player.hours} h played`, `${player.deaths} deaths`, `${player.kills} mob kills`,
+        `${player.mined} mined`, `${player.km} km`, `Level ${player.level}`]) {
+        stats.append(el('div', '', line));
+    }
+    who.append(head, el('strong', '', player.name ?? player.uuid.slice(0, 8)), stats);
+    who.title = player.uuid;
+
+    const bag = el('div');
+    // armour and offhand, then the three inventory rows, then the hotbar
+    bag.append(items(player.worn), items(player.inv.slice(9)), items(player.inv.slice(0, 9)));
+    const ender = el('details');
+    ender.append(el('summary', '', `Ender chest (${player.ender.filter(Boolean).length})`), items(player.ender));
+    bag.append(ender);
+
+    const box = el('section', 'card');
+    box.append(who, bag);
+    return box;
+}
+
+function render() {
+    if (!window.RECAP) {
+        $('grid').textContent = 'No data yet. Run: python build.py';
+        return;
+    }
+    const query = $('search').value.trim().toLowerCase();
+    const sort = $('sort').value;
+    const list = window.RECAP.players
+        .filter(p => (!$('named').checked || p.name) && (!query || (p.name ?? p.uuid).toLowerCase().includes(query)))
+        .sort((a, b) => sort === 'name' ? (a.name ?? '~').localeCompare(b.name ?? '~') : b[sort] - a[sort]);
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    page = Math.min(page, pages - 1);
+    $('grid').replaceChildren(...list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(card));
+    $('page').textContent = `${list.length} players, page ${page + 1} of ${pages}`;
+    $('prev').disabled = page === 0;
+    $('next').disabled = page === pages - 1;
+}
+
+for (const id of ['search', 'sort', 'named']) $(id).addEventListener('input', () => { page = 0; render(); });
+$('prev').addEventListener('click', () => { page--; render(); scrollTo(0, 0); });
+$('next').addEventListener('click', () => { page++; render(); scrollTo(0, 0); });
+render();
+</script>
+</body>
+</html>
