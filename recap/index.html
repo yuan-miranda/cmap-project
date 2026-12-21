@@ -27,7 +27,11 @@
     .slot img { width: 20px; height: 20px; object-fit: cover; object-position: top; image-rendering: pixelated; }
     .slot .text { font-size: 7px; line-height: 7px; text-align: center; overflow: hidden; max-height: 22px; word-break: break-all; }
     .slot .count { position: absolute; right: 1px; bottom: -2px; font-size: 10px; font-weight: 700; text-shadow: 1px 1px 1px #000; }
-    #peek { position: fixed; z-index: 10; padding: 8px 8px 2px; background: #1e1e1e; border: 1px solid #666; border-radius: 6px; pointer-events: none; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); }
+    #peek { position: fixed; z-index: 10; padding: 8px 8px 2px; background: #1e1e1e; border: 1px solid #666; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); }
+    #tip { position: fixed; z-index: 11; max-width: 260px; padding: 6px 9px; background: #140a18; border: 2px solid #3a1a7a; border-radius: 4px; pointer-events: none; font: 12px/1.5 Consolas, monospace; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); }
+    #tip .title::first-letter { text-transform: uppercase; }
+    #tip .enchanted { color: #6fe3e1; }
+    #tip .enchant { color: #a8a8a8; }
     .slot.container:hover { outline: 1px solid #fff; }
     .slot.ench { box-shadow: inset 0 0 0 1px #b58cff; }
     .label { color: #aaa; margin-bottom: 4px; }
@@ -61,6 +65,7 @@
 <main id="grid"></main>
 
 <div id="peek" hidden></div>
+<div id="tip" hidden></div>
 
 <script src="data.js"></script>
 <script>
@@ -91,12 +96,15 @@ function slot(item) {
     const label = item.id.split(':').pop().replaceAll('_', ' ');
     const heading = item.name ? `${item.name} (${label})` : label;
     if (item.inside) {
-        // containers open as a small inventory instead of a text tooltip
+        // containers open as a small inventory, which stays while the pointer is on it
         box.classList.add('container');
-        box.addEventListener('mouseenter', () => showPeek(box, heading, item.inside));
-        box.addEventListener('mouseleave', hidePeek);
+        box.addEventListener('mouseenter', () => { clearTimeout(closing); float($('peek'), box, el('div', 'label', heading), items(item.inside)); });
+        box.addEventListener('mouseleave', closeSoon);
     } else {
-        box.title = [heading, ...(item.ench ?? [])].join('\n');
+        box.addEventListener('mouseenter', () => float($('tip'), box,
+            el('div', item.ench ? 'title enchanted' : 'title', heading),
+            ...(item.ench ?? []).map(e => el('div', 'enchant', roman(e)))));
+        box.addEventListener('mouseleave', () => { $('tip').hidden = true; });
     }
     if (item.ench) box.classList.add('ench');
     if (window.RECAP.textures[item.id]) {
@@ -111,22 +119,36 @@ function slot(item) {
     return box;
 }
 
-function showPeek(anchor, heading, contents) {
-    const peek = $('peek');
-    peek.replaceChildren(el('div', 'label', heading), items(contents));
-    peek.hidden = false;
+// "protection 4" reads as "Protection IV", like in the game
+function roman(enchant) {
+    const [, name, level] = enchant.match(/^(.*) (\d+)$/);
+    const numeral = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][level] ?? level;
+    return `${name.replace(/\b\w/g, c => c.toUpperCase())} ${numeral}`;
+}
+
+// shows a floating box next to the slot
+function float(box, anchor, ...content) {
+    box.replaceChildren(...content);
+    box.hidden = false;
     const at = anchor.getBoundingClientRect();
-    const size = peek.getBoundingClientRect();
+    const size = box.getBoundingClientRect();
     // to the right of the slot, or to the left when there is no room
     const left = at.right + 6 + size.width > innerWidth ? at.left - size.width - 6 : at.right + 6;
-    peek.style.left = `${Math.max(4, left)}px`;
-    peek.style.top = `${Math.max(4, Math.min(at.top, innerHeight - size.height - 4))}px`;
+    box.style.left = `${Math.max(4, left)}px`;
+    box.style.top = `${Math.max(4, Math.min(at.top, innerHeight - size.height - 4))}px`;
+}
+
+let closing;
+
+// a short delay, so the pointer can cross the gap into the preview
+function closeSoon() {
+    closing = setTimeout(hidePeek, 200);
 }
 
 function hidePeek() {
     $('peek').hidden = true;
+    $('tip').hidden = true;
 }
-
 function items(list) {
     const grid = el('div', 'items');
     grid.append(...list.map(slot));
@@ -226,6 +248,8 @@ $('reset').addEventListener('click', () => {
     render();
     scrollTo(0, 0);
 });
+$('peek').addEventListener('mouseenter', () => clearTimeout(closing));
+$('peek').addEventListener('mouseleave', closeSoon);
 addEventListener('scroll', hidePeek);
 if (window.RECAP) showTotals();
 render();
