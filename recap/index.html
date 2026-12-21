@@ -18,8 +18,7 @@
     .more dt { color: #aaa; }
     .more dd { margin: 0; overflow-wrap: anywhere; }
     .card { display: grid; grid-template-columns: 112px 1fr; align-content: start; gap: 12px; padding: 10px; background: #2b2b2b; border-radius: 6px; }
-    .who { width: 112px; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-start; }
-    .nametag { max-width: 100%; margin-bottom: 4px; padding: 1px 5px; background: rgba(0, 0, 0, 0.45); color: #fff; font: 12px Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .who { width: 112px; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
     .head { width: 64px; height: 64px; image-rendering: pixelated; }
     .stats { align-self: stretch; margin-top: 6px; color: #aaa; font-size: 12px; line-height: 1.5; }
     .items { display: grid; grid-template-columns: repeat(9, 24px); gap: 2px; margin-bottom: 6px; }
@@ -152,7 +151,7 @@ function card(player) {
         `${player.mined} mined`, `${player.km} km`, `Level ${player.level}`]) {
         stats.append(el('div', '', line));
     }
-    who.append(el('div', 'nametag', player.name ?? player.uuid.slice(0, 8)), head, stats);
+    who.append(head, el('strong', '', player.name ?? player.uuid.slice(0, 8)), stats);
     who.title = player.uuid;
 
     const bag = el('div');
