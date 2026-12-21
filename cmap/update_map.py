@@ -90,11 +90,13 @@ def draw_server(server, rows):
 
     for git_path, img in opened_tiles.items():
         os.makedirs(os.path.dirname(f"tiles/{git_path}"), exist_ok=True)
-        img.save(f"tiles/{git_path}", "PNG")
+        img.save(f"tiles/{git_path}.tmp", "PNG")
+        os.replace(f"tiles/{git_path}.tmp", f"tiles/{git_path}")
 
     os.makedirs(os.path.dirname(players_path), exist_ok=True)
-    with open(players_path, "w") as f:
+    with open(f"{players_path}.tmp", "w") as f:
         json.dump(list(player_data.values()), f, indent=4)
+    os.replace(f"{players_path}.tmp", players_path)
 
     changed.update(append_coordinate_logs(rows, root))
     return changed

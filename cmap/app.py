@@ -1,4 +1,3 @@
-import subprocess
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -54,39 +53,22 @@ conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
 
-@app.get("/api/sha")
-def get_sha():
-    try:
-        result = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd="./tiles", text=True
-        )
-        return {"sha": result.strip()}
-    except Exception:
-        return {"sha": "main"}
-
-
 @app.get("/api/tiles/{dimension}")
 def list_tiles(dimension: str, server: str = DEFAULT):
-    """[x, z] of every tile that exists, so the zoomed-out page only requests those."""
+    """[x, z, version] of every tile. The version changes whenever the tile is redrawn."""
     if dimension not in ("overworld", "nether", "the_end"):
         raise HTTPException(status_code=404, detail="Unknown dimension")
+    folder = os.path.join(TILES_DIR, prefix(clean_name(server)), dimension)
     try:
-        names = os.listdir(os.path.join(TILES_DIR, prefix(clean_name(server)), dimension))
+        entries = list(os.scandir(folder))
     except FileNotFoundError:
         return []
-    matches = (re.fullmatch(r"tile_(-?\d+)_(-?\d+)\.png", name) for name in names)
-    return [[int(m[1]), int(m[2])] for m in matches if m]
-
-
-@app.get("/api/config")
-def get_config():
-    """Which GitHub repo the page loads tiles from, read from the tiles clone."""
-    url = subprocess.check_output(
-        ["git", "remote", "get-url", "origin"], cwd=TILES_DIR, text=True
-    ).strip()
-    owner, repo = url.removesuffix(".git").replace(":", "/").split("/")[-2:]
-    return {"user": owner, "repo": repo}
-
+    tiles = []
+    for entry in entries:
+        match = re.fullmatch(r"tile_(-?\d+)_(-?\d+)\.png", entry.name)
+        if match:
+            tiles.append([int(match[1]), int(match[2]), str(entry.stat().st_mtime_ns)])
+    return tiles
 
 @app.get("/api/servers")
 def list_servers():
@@ -101,28 +83,32 @@ def list_servers():
     ]
 
 
-def load_committed_players(server=DEFAULT):
-    path = f"{prefix(clean_name(server))}players.json"
+def load_players(server=DEFAULT):
+    path = os.path.join(TILES_DIR, prefix(clean_name(server)), "players.json")
     try:
-        result = subprocess.check_output(
-            ["git", "show", f"HEAD:{path}"], cwd=TILES_DIR, text=True
-        )
-        return json.loads(result)
+        with open(path, "r", encoding="utf-8") as file:
+            return json.load(file)
     except Exception:
-        try:
-            with open(os.path.join(TILES_DIR, path), "r", encoding="utf-8") as file:
-                return json.load(file)
-        except Exception:
-            return []
-
+        return []
 
 @app.get("/api/players")
 def get_players(server: str = DEFAULT):
-    return load_committed_players(server)
+    return load_players(server)
 
 @app.get("/tiles/players.json")
 def get_players_json():
-    return load_committed_players()
+    return load_players()
+
+
+# Only tile images are served; the rest of the tiles folder (including .git) stays private
+@app.get("/tiles/{path:path}")
+def get_tile(path: str):
+    pattern = r"([a-z0-9_-]+/)?(overworld|nether|the_end)/tile_-?\d+_-?\d+\.png"
+    full_path = os.path.join(TILES_DIR, path)
+    if not re.fullmatch(pattern, path) or not os.path.isfile(full_path):
+        raise HTTPException(status_code=404, detail="No such tile")
+    # The page adds ?v=<version>, so a given URL never changes content
+    return FileResponse(full_path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @app.get("/api/coordinates.db")

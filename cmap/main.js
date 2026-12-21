@@ -2,11 +2,6 @@
 // CONSTANTS
 // =====================================================================
 
-// Replaced at startup by the server's /api/config
-let GITHUB_USER = 'yuan-miranda';
-let GITHUB_REPO = 'tiles01';
-const GITHUB_BRANCH = 'main';
-
 const TILE_SIZE = 512;
 const MIN_ZOOM = -6; // each step below 0 halves the scale
 const MAX_ZOOM = 6;
@@ -31,8 +26,7 @@ const PLAYER_VISIBILITY_LABELS = {
 
 let map, tileLayer;
 let intervalId = null;
-let latestSha = '';
-let tileBaseUrl = '';
+let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
 let tileOutlinesEnabled = localStorage.getItem('tileOutlinesEnabled') === 'true';
 let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
@@ -195,36 +189,42 @@ function makePlayerIcon(playerName, { online = true, followed = false } = {}) {
 const compassIcon = makeLeafletIcon('images/Compass.png');
 
 // =====================================================================
-// SHA & TILE MANAGEMENT
+// TILE MANAGEMENT
 // =====================================================================
 
-async function fetchLatestSha() {
-    const res = await fetch('/api/sha');
-    if (!res.ok) throw new Error(`SHA API ${res.status}`);
-    const { sha } = await res.json();
-    return sha.trim();
+function tileKey(dimension, x, z) {
+    return `${getServerPrefix()}${dimension}/tile_${x}_${z}.png`;
 }
 
-async function resolveLatestSha() {
+function tileUrl(key) {
+    return `/tiles/${key}?v=${tileVersions.get(key)}`;
+}
+
+/** Asks which tiles exist and redraws only the ones that changed. */
+async function refreshTiles() {
+    const server = getCurrentServer(), dimension = getCurrentDimension();
+    let tiles;
     try {
-        latestSha = await fetchLatestSha();
-        tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${latestSha}`;
-    } catch {
-        tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}`;
-    }
+        const res = await fetch(`/api/tiles/${dimension}?server=${server}`);
+        if (!res.ok) return;
+        tiles = await res.json();
+    } catch { return; }
+    if (server !== getCurrentServer() || dimension !== getCurrentDimension()) return;
+
+    tileVersions = new Map(tiles.map(([x, z, version]) => [tileKey(dimension, x, z), version]));
+    map?.getPane('tilePane')?.querySelectorAll('img[data-tile]').forEach(showTile);
+    updateOverview();
 }
 
-async function refreshShaAndTiles() {
-    try {
-        const newSha = await fetchLatestSha();
-        if (newSha && newSha !== latestSha) {
-            latestSha = newSha;
-            tileBaseUrl = `https://rawcdn.githack.com/${GITHUB_USER}/${GITHUB_REPO}/${newSha}`;
-            addTileLayer(getCurrentDimension());
-        }
-    } catch { }
+/** Points a grid image at the current version of its tile, if the tile exists. */
+function showTile(img) {
+    const key = img.dataset.tile;
+    if (!tileVersions.has(key)) return;
+    const url = tileUrl(key);
+    if (img.getAttribute('src') === url) return;
+    img.style.display = 'block';
+    img.src = url;
 }
-
 const HeatmapTileLayer = L.GridLayer.extend({
     options: {
         tileSize: TILE_SIZE,
@@ -246,9 +246,11 @@ const HeatmapTileLayer = L.GridLayer.extend({
         img.style.cssText = 'width:100%;height:100%;display:block;image-rendering:pixelated;';
         const tileX = coords.x - CENTER.x / TILE_SIZE;
         const tileZ = coords.y + CENTER.y / TILE_SIZE;
-        img.src = `${tileBaseUrl}/${getServerPrefix()}${this.options.dimension}/tile_${tileX}_${tileZ}.png`;
-        img.onload = () => done(null, wrapper);
-        img.onerror = () => { img.style.display = 'none'; done(null, wrapper); };
+        img.dataset.tile = tileKey(this.options.dimension, tileX, tileZ);
+        img.style.display = 'none'; // stays hidden until the tile exists
+        img.onerror = () => { img.style.display = 'none'; };
+        showTile(img);
+        setTimeout(() => done(null, wrapper));
         wrapper.appendChild(img);
         return wrapper;
     },
@@ -258,46 +260,34 @@ function addTileLayer(dimension) {
     if (tileLayer) map.removeLayer(tileLayer);
     tileLayer = new HeatmapTileLayer({ dimension }).addTo(map);
     applyTileOutlineState();
-    updateOverview();
 }
 
 // Zoomed out past 0, a grid would request thousands of empty tiles. Instead, place
 // only the tiles that exist, scaled down by the browser. No extra copies are stored.
 const overviewOverlays = new Map();
 
-async function updateOverview() {
-    const target = map, dimension = getCurrentDimension(), base = tileBaseUrl, root = getServerPrefix();
-    let tiles = [];
-    if (target.getZoom() < 0) {
-        try {
-            const res = await fetch(`/api/tiles/${dimension}?server=${getCurrentServer()}`);
-            if (!res.ok) return;
-            tiles = await res.json();
-        } catch { return; }
-    }
-    // Skip if the map, dimension or tile version changed while waiting
-    if (target !== map || dimension !== getCurrentDimension() || base !== tileBaseUrl) return;
-    if (target.getZoom() >= 0) tiles = [];
-
+function updateOverview() {
+    const visible = map.getZoom() < 0;
+    const root = `${getServerPrefix()}${getCurrentDimension()}/`;
     const wanted = new Set();
-    for (const [x, z] of tiles) {
-        const key = `${root}${dimension}/tile_${x}_${z}.png`;
-        const url = `${base}/${key}`;
+    for (const key of visible ? tileVersions.keys() : []) {
+        if (!key.startsWith(root)) continue;
         wanted.add(key);
+        const url = tileUrl(key);
         const existing = overviewOverlays.get(key);
         if (existing) {
             if (existing._url !== url) existing.setUrl(url);
             continue;
         }
+        const [, x, z] = key.match(/tile_(-?\d+)_(-?\d+)\.png$/).map(Number);
         const west = CENTER.x + x * TILE_SIZE, north = CENTER.y - z * TILE_SIZE;
         const bounds = [[north - TILE_SIZE, west], [north, west + TILE_SIZE]];
-        overviewOverlays.set(key, L.imageOverlay(url, bounds).addTo(target));
+        overviewOverlays.set(key, L.imageOverlay(url, bounds).addTo(map));
     }
     for (const [key, overlay] of overviewOverlays) {
         if (!wanted.has(key)) { overlay.remove(); overviewOverlays.delete(key); }
     }
 }
-
 function applyTileOutlineState() {
     if (!map) return;
     map.getPane('tilePane')?.querySelectorAll('.heatmap-tile-wrapper').forEach(el => {
@@ -792,9 +782,9 @@ function initDimensionSelector() {
         for (const k of Object.keys(playerMarkers)) delete playerMarkers[k];
 
         localStorage.setItem('dimensionType', select.value);
-        await resolveLatestSha();
         createMapInstance();
         addTileLayer(select.value);
+        await refreshTiles();
         setCoordinateDisplayFromLatLng(map.getCenter());
         addMarker(compassIcon, CENTER.y, CENTER.x, 'spawn', '0, 0');
         await updatePlayerMarkers();
@@ -808,7 +798,7 @@ function initDimensionSelector() {
 
 function startInterval() {
     if (!intervalId) intervalId = setInterval(async () => {
-        await refreshShaAndTiles();
+        await refreshTiles();
         await updatePlayerMarkers();
     }, POLL_INTERVAL_MS);
 }
@@ -853,16 +843,7 @@ function initEventListeners() {
 // INIT
 // =====================================================================
 
-async function loadConfig() {
-    try {
-        const res = await fetch('/api/config');
-        if (res.ok) ({ user: GITHUB_USER, repo: GITHUB_REPO } = await res.json());
-    } catch { }
-}
-
 document.addEventListener('DOMContentLoaded', async () => {
-    await loadConfig();
-    await resolveLatestSha();
     await initServerSelector();
     initEventListeners();
     initDimensionSelector(); // triggers first map load + player fetch
