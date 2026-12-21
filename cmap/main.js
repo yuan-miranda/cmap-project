@@ -2,8 +2,9 @@
 // CONSTANTS
 // =====================================================================
 
-const GITHUB_USER = 'yuan-miranda';
-const GITHUB_REPO = 'tiles01';
+// Replaced at startup by the server's /api/config
+let GITHUB_USER = 'yuan-miranda';
+let GITHUB_REPO = 'tiles01';
 const GITHUB_BRANCH = 'main';
 
 const TILE_SIZE = 512;
@@ -776,7 +777,15 @@ function initEventListeners() {
 // INIT
 // =====================================================================
 
+async function loadConfig() {
+    try {
+        const res = await fetch('/api/config');
+        if (res.ok) ({ user: GITHUB_USER, repo: GITHUB_REPO } = await res.json());
+    } catch { }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+    await loadConfig();
     await resolveLatestSha();
     initEventListeners();
     initDimensionSelector(); // triggers first map load + player fetch

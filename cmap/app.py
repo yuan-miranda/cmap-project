@@ -60,6 +60,16 @@ def get_sha():
         return {"sha": "main"}
 
 
+@app.get("/api/config")
+def get_config():
+    """Which GitHub repo the page loads tiles from, read from the tiles clone."""
+    url = subprocess.check_output(
+        ["git", "remote", "get-url", "origin"], cwd=TILES_DIR, text=True
+    ).strip()
+    owner, repo = url.removesuffix(".git").replace(":", "/").split("/")[-2:]
+    return {"user": owner, "repo": repo}
+
+
 def load_committed_players():
     try:
         result = subprocess.check_output(
