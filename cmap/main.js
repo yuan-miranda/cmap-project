@@ -563,6 +563,9 @@ function createMapInstance() {
         updateAllEdgeIndicators();
     });
     map.on('move zoom', updateAllEdgeIndicators);
+    map.on('move zoom zoomend resize', () => placePlayerCard());
+    // glide along with the head while Leaflet animates a zoom
+    map.on('zoomanim', ({ center, zoom }) => placePlayerCard({ center, zoom }));
     const showZoom = () => {
         document.getElementById('zoomDisplay').textContent = map.getZoom();
         // Map icons are 16px, and 2px smaller for each level below 0 so they don't hide the trails
@@ -618,7 +621,7 @@ function addPlayerMarker(icon, y, x, playerName) {
     marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         closePlayerPopup();
-        openPlayerPopup(playerName, map.latLngToContainerPoint(marker.getLatLng()));
+        openPlayerPopup(playerName);
     });
     return marker;
 }
@@ -710,6 +713,7 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     updatePlayerPanelToggleIcon();
     updatePlayerPanel();
     if (reapplyVisibility && playerVisibility === 'followed-only') applyPlayerVisibility();
+    if (!popupPlayer) closePlayerPopup(); // drops the small inventory
 }
 
 // =====================================================================
@@ -748,7 +752,7 @@ function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, 
             marker.on('add', () => applyMarkerTitle(marker, playerName));
             marker.on('click', (e) => {
                 L.DomEvent.stopPropagation(e);
-                openPlayerPopup(playerName, map.latLngToContainerPoint(marker.getLatLng()));
+                openPlayerPopup(playerName);
             });
             playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
         } else if (entry.online !== online) {
@@ -796,6 +800,8 @@ async function updatePlayerMarkers() {
     syncFollowedPlayerView(true);
     updatePlayerPanel();
     updateAllEdgeIndicators();
+    showFollowedCard();
+    placePlayerCard();
 }
 
 // =====================================================================
@@ -919,12 +925,69 @@ function togglePlayerPanel() {
 // PLAYER POPUP
 // =====================================================================
 
+// The card is either opened by clicking a head (popupPlayer), or is the small
+// inventory that stays beside the followed player. Both stick to the head.
+let popupPlayer = null;
+let cardLoadedAt = 0;
+
+/** Keeps the card beside its player's head, scaled to the zoom. */
+function placePlayerCard(zoomTo) {
+    const popup = document.getElementById('playerPopup');
+    if (popup.classList.contains('hidden')) return;
+    const entry = playerMarkers[popup.dataset.player];
+    const gone = !entry || !map.hasLayer(entry.marker);
+    popup.style.visibility = gone ? 'hidden' : '';
+    if (gone) return;
+
+    popup.classList.toggle('zooming', !!zoomTo);
+    const mini = popup.classList.contains('mini');
+    // phones keep the full card in the middle of the screen
+    if (!mini && window.matchMedia('(max-width: 600px)').matches) {
+        popup.style.transform = '';
+        return;
+    }
+
+    const zoom = zoomTo ? zoomTo.zoom : map.getZoom();
+    const scale = Math.max(0.55, Math.min(1 + zoom * 0.15, 1.3));
+    const at = entry.marker.getLatLng();
+    const size = map.getSize();
+    const pt = zoomTo
+        ? map.project(at, zoom).subtract(map.project(zoomTo.center, zoom)).add(size.divideBy(2))
+        : map.latLngToContainerPoint(at);
+
+    const width = popup.offsetWidth * scale, height = popup.offsetHeight * scale;
+    const gap = 14;
+    const left = pt.x + gap + width > size.x && pt.x - gap - width >= 0 ? pt.x - gap - width : pt.x + gap;
+    let top = pt.y - 8;
+    // while the head is on screen, keep the card from hanging off the top or bottom
+    if (pt.y >= 0 && pt.y <= size.y) top = Math.max(8, Math.min(top, size.y - height - 8));
+    popup.style.left = `${Math.round(left)}px`;
+    popup.style.top = `${Math.round(top)}px`;
+    popup.style.transform = `scale(${scale})`;
+}
+
+/** Shows the followed player's small inventory unless a card was clicked open. */
+function showFollowedCard() {
+    if (popupPlayer || !followedPlayer || !playerMarkers[followedPlayer]) return;
+    const popup = document.getElementById('playerPopup');
+    const same = popup.classList.contains('mini') && popup.dataset.player === followedPlayer;
+    if (same && Date.now() - cardLoadedAt < 10000) return; // refreshed every 10 seconds
+    popup.classList.add('mini');
+    if (!same) popup.classList.remove('with-items');
+    popup.classList.remove('hidden');
+    showPopupInventory(followedPlayer);
+}
+
 function closePlayerPopup() {
-    document.getElementById('playerPopup').classList.add('hidden');
+    popupPlayer = null;
+    const popup = document.getElementById('playerPopup');
+    popup.classList.add('hidden');
+    popup.classList.remove('mini');
     if (playerPopupOutsideHandler) {
         document.removeEventListener('click', playerPopupOutsideHandler);
         playerPopupOutsideHandler = null;
     }
+    showFollowedCard();
 }
 
 function inventorySlot(item) {
@@ -951,14 +1014,19 @@ function inventoryGrid(items) {
 }
 
 /** Adds the inventory and ender chest beside the popup, if the mod has sent them. */
-async function showPopupInventory(name, point) {
+async function showPopupInventory(name) {
     const popup = document.getElementById('playerPopup');
     const bag = document.getElementById('playerPopupItems');
     const ender = document.getElementById('playerPopupEnder');
-    popup.classList.remove('with-items');
+    // a refresh of the same card keeps the old items up until the new ones arrive
+    if (popup.dataset.player !== name) {
+        popup.classList.remove('with-items');
+        bag.replaceChildren();
+        ender.replaceChildren();
+    }
     popup.dataset.player = name;
-    bag.replaceChildren();
-    ender.replaceChildren();
+    cardLoadedAt = Date.now();
+    placePlayerCard();
 
     let snapshot;
     try {
@@ -975,19 +1043,24 @@ async function showPopupInventory(name, point) {
         node.textContent = `${text} (${items.filter(Boolean).length})`;
         return node;
     };
+    bag.replaceChildren();
+    ender.replaceChildren();
     bag.append(heading('Inventory', snapshot.inventory), inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
     // armour and offhand sit under the ender chest, level with the hotbar
     ender.append(heading('Ender chest', snapshot.ender), inventoryGrid(snapshot.ender), inventoryGrid(snapshot.worn));
     popup.classList.add('with-items');
-    positionFloatingElement(popup, point.x + 10, point.y);
+    placePlayerCard();
 }
 
-function openPlayerPopup(name, markerContainerPoint) {
+function openPlayerPopup(name) {
     const entry = playerMarkers[name];
     if (!entry) return;
     closePlayerPopup();
+    popupPlayer = name;
 
     const popup = document.getElementById('playerPopup');
+    popup.classList.remove('mini', 'with-items', 'hidden');
+    popup.dataset.player = '';
     const avatar = document.getElementById('playerPopupAvatar');
     avatar.src = getPlayerAvatarUrl(name);
     avatar.alt = name;
@@ -1008,8 +1081,7 @@ function openPlayerPopup(name, markerContainerPoint) {
         closePlayerPopup();
     };
 
-    showPopupInventory(name, markerContainerPoint);
-    positionFloatingElement(popup, markerContainerPoint.x + 10, markerContainerPoint.y);
+    showPopupInventory(name);
 
     setTimeout(() => {
         playerPopupOutsideHandler = (e) => {
