@@ -206,6 +206,33 @@ const compassIcon = makeLeafletIcon('images/Compass.png');
 // x and z are block coordinates; distance is how far the camera starts from them.
 const BUILDS_3D = [];
 
+// Red pins on the players' /home spots, named like "Steve's base"
+let homeLayer = null;
+
+async function updateHomePins() {
+    const target = map;
+    let homes = [];
+    try {
+        const res = await fetch(`/api/homes?server=${encodeURIComponent(getCurrentServer())}&dimension=${getCurrentDimension()}`);
+        if (!res.ok) return;
+        homes = await res.json();
+    } catch { return; } // keep the pins already shown
+    if (target !== map) return; // the map was rebuilt while waiting
+
+    const key = JSON.stringify(homes);
+    if (homeLayer?.options.homesKey === key && target.hasLayer(homeLayer)) return;
+    homeLayer?.remove();
+    homeLayer = L.layerGroup([], { homesKey: key }).addTo(target);
+    for (const home of homes) {
+        const label = `${home.owner}'s ${home.name}`;
+        const text = document.createElement('span'); // as text, so a name is never read as HTML
+        text.textContent = label;
+        L.marker([CENTER.y - home.z, CENTER.x + home.x], { icon: pin3dIcon(), title: label })
+            .bindTooltip(text, { direction: 'top', offset: [0, -8] })
+            .addTo(homeLayer);
+    }
+}
+
 /** Pins the saved builds on STIER v1, once the 3D render is on the server. */
 async function add3dPins() {
     if (getCurrentServer() !== 'stier-v1' || getCurrentDimension() !== 'overworld') return;
@@ -1202,6 +1229,7 @@ function initDimensionSelector() {
         setCoordinateDisplayFromLatLng(map.getCenter());
         addMarker(compassIcon, CENTER.y, CENTER.x, 'spawn', '0, 0');
         add3dPins();
+        updateHomePins();
         await updatePlayerMarkers();
         syncFollowedPlayerView(true);
         pendingFollowDimensionSwitch = false;
@@ -1215,6 +1243,7 @@ function startInterval() {
     if (!intervalId) intervalId = setInterval(async () => {
         await refreshTiles();
         await updatePlayerMarkers();
+        await updateHomePins();
     }, POLL_INTERVAL_MS);
 }
 

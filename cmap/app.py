@@ -75,6 +75,17 @@ conn.execute("""
         z      INTEGER
     )
 """)
+# Players' /home spots, replaced as a whole each time a Minecraft server sends them
+conn.execute("""
+    CREATE TABLE IF NOT EXISTS homes (
+        server    TEXT,
+        owner     TEXT,
+        name      TEXT,
+        x         INTEGER,
+        z         INTEGER,
+        dimension TEXT
+    )
+""")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -201,6 +212,36 @@ def delete_pin(body: dict):
         conn.execute("DELETE FROM pins WHERE id = ? AND server = ?", (pin_id, clean_name(body.get("server"))))
     conn.close()
     return {"status": "deleted", "id": pin_id}
+
+
+@app.get("/api/homes")
+def list_homes(server: str = DEFAULT, dimension: str = "overworld"):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    rows = conn.execute(
+        "SELECT owner, name, x, z FROM homes WHERE server = ? AND dimension = ?", (clean_name(server), dimension)
+    ).fetchall()
+    conn.close()
+    return [{"owner": owner, "name": name, "x": x, "z": z} for owner, name, x, z in rows]
+
+
+@app.post("/api/homes")
+def receive_homes(body: dict):
+    server = clean_name(body.get("server"))
+    if server in ARCHIVES:
+        raise HTTPException(status_code=400, detail="Archived maps take no homes")
+    try:
+        rows = [
+            (server, str(home["owner"])[:32], str(home["name"])[:60], int(home["x"]), int(home["z"]), str(home["dimension"])[:16])
+            for home in body["homes"][:5000]
+        ]
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Bad homes")
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        conn.execute("DELETE FROM homes WHERE server = ?", (server,))
+        conn.executemany("INSERT INTO homes (server, owner, name, x, z, dimension) VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.close()
+    return {"status": "success"}
 
 
 @app.post("/api/delete-map")
