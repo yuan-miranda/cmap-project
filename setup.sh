@@ -107,6 +107,8 @@ cat > /etc/caddy/Caddyfile <<EOF
 ${DOMAIN:-:80} {
     reverse_proxy 127.0.0.1:5000
 }
+# Other sites on this server keep their own files here, so updates leave them alone
+import /etc/caddy/sites/*.caddy
 EOF
 [ -z "$DOMAIN" ] || echo "$DOMAIN" > "$DOMAIN_FILE"
 systemctl enable caddy
