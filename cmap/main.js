@@ -812,7 +812,9 @@ async function fetchPlayerData() {
         if (!res.ok) return null;
         const all = await res.json();
         if (server !== getCurrentServer()) return null; // switched while waiting
-        return all.map(p => ({ ...p, online: isOnlineByTimestamp(p.last_seen) }));
+        // bots (bot_ names) are left off the map and the player list
+        return all.filter(p => !p.player_name.toLowerCase().startsWith('bot_'))
+            .map(p => ({ ...p, online: isOnlineByTimestamp(p.last_seen) }));
     } catch {
         return null;
     }
