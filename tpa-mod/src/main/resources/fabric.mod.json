@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "simple-tpa",
+	"version": "${version}",
+	"name": "Simple TPA",
+	"description": "/tpa, /tpahere, /accept, /home, /spawn and /back with an 4 second warmup. Server side only.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": { "main": ["net.yuanmiranda.tpa.SimpleTpa"] },
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}

@@ -94,6 +94,14 @@ The mod sends each player's inventory, ender chest and main statistics every 30 
 
 `setup.sh` runs `cmap/get_textures.py`, which downloads the Minecraft client from Mojang to make the item pictures.
 
+## Home warnings
+
+With Simple TPA homes, an online player gets a bold red chat message when someone else comes within 64 blocks of one of their homes, measured flat. It repeats only after the visitor has gone more than 70 blocks away and come back.
+
+Press **[Ignore]** on a warning to stop hearing about that player at that home, and **[Unignore]** to undo it. The commands are `/home ignore <player> <home>`, `/home unignore <player> <home>` and `/home ignored`.
+
+Players in the same clan (from `clan-mod`) do not trigger warnings for each other.
+
 ## STIER v1 recap
 
 On STIER v1 a **Recap** button opens `/recap/`, a card for every player with inventory and stats. Its data is not in this repo: run `recap/build.py`, then `recap/export_cards.py`, and unzip `stier-v1-cards.zip` into `cmap/inventories/` on the server. Everything in it is public.

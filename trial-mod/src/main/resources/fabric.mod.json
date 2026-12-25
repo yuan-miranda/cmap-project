@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "trial-cooldown",
+	"version": "${version}",
+	"name": "Trial Cooldown",
+	"description": "Trial spawners cool down in 4 minutes, and vaults can be opened again after an hour. Server side only.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"mixins": ["trial-cooldown.mixins.json"],
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25" }
+}

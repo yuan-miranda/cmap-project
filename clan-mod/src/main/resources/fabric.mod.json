@@ -1,0 +1,13 @@
+{
+	"schemaVersion": 1,
+	"id": "clans",
+	"version": "${version}",
+	"name": "Clans",
+	"description": "/clan: clans with custom ranks and styled tags, shown through Custom Names. Server side only.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": { "main": ["net.yuanmiranda.clan.ClanMod"] },
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" },
+	"recommends": { "eclipsescustomname": "*" }
+}

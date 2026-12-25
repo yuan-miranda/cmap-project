@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "fast-breeding",
+	"version": "${version}",
+	"name": "Fast Breeding",
+	"description": "Cuts the breeding cooldown from 5 minutes to 30 seconds, and babies grow up in 2 minutes. Server side only.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"mixins": ["fast-breeding.mixins.json"],
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25" }
+}

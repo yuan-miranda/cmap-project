@@ -5,13 +5,21 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
@@ -29,8 +37,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -47,6 +60,17 @@ public class CmapFabric implements ModInitializer {
 	private static final int HOMES_TICKS = 200; // 10 seconds
 	// the homes the server last accepted
 	private volatile String lastHomes = "";
+
+	// a home's owner is warned when another player comes this close to it
+	private static final int ALERT_BLOCKS = 64;
+	// the visitor must get this far away again before a new warning, so pacing the edge does not spam
+	private static final int ALERT_RESET_BLOCKS = 70;
+	// "owner home visitor" of every visit already warned about
+	private final Set<String> alerted = new HashSet<>();
+	private JsonObject savedHomes = new JsonObject();
+	private long savedHomesModified;
+	// owner id -> "player home" pairs they asked not to be warned about, kept in config/cmap-home-ignores.json
+	private JsonObject ignored = new JsonObject();
 
 	private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
 	private static final Gson GSON = new Gson();
@@ -77,6 +101,8 @@ public class CmapFabric implements ModInitializer {
 	@Override
 	public void onInitialize() {
 		loadConfig();
+		loadIgnored();
+		registerCommands();
 		LOGGER.info("[CmapFabric] Production tracker initialized and listening.");
 
 		// Runs each time a world starts, so every singleplayer world gets its own name
@@ -87,6 +113,9 @@ public class CmapFabric implements ModInitializer {
 			coordinateBuffer = new JsonArray();
 			lastSnapshots.clear();
 			lastHomes = "";
+			alerted.clear();
+			savedHomes = new JsonObject();
+			savedHomesModified = 0;
 			LOGGER.info("[CmapFabric] Tracking as server '{}'.", serverName);
 		});
 
@@ -97,6 +126,10 @@ public class CmapFabric implements ModInitializer {
 				if (Math.floorMod(server.getTickCount() + player.getId(), SNAPSHOT_TICKS) == 0) {
 					sendSnapshot(player);
 				}
+			}
+
+			if (server.getTickCount() % 20 == 0) {
+				warnHomeOwners(server);
 			}
 
 			if (server.getTickCount() % HOMES_TICKS == 0) {
@@ -178,6 +211,162 @@ public class CmapFabric implements ModInitializer {
 					});
 		} catch (Exception e) {
 			LOGGER.warn("[CmapFabric] Could not read homes: {}", e.toString());
+		}
+	}
+
+	/** /home ignore|unignore <player> <home>, and /home ignored. Joins the /home of Simple TPA. The chat buttons run these. */
+	private void registerCommands() {
+		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
+			dispatcher.register(Commands.literal("home")
+				.then(Commands.literal("ignore").then(Commands.argument("player", StringArgumentType.word())
+					.suggests((c, b) -> SharedSuggestionProvider.suggest(c.getSource().getServer().getPlayerNames(), b))
+					.then(Commands.argument("home", StringArgumentType.word())
+						.suggests((c, b) -> SharedSuggestionProvider.suggest(homesOf(c.getSource().getPlayerOrException().getUUID()), b))
+						.executes(c -> setIgnored(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "player"),
+								StringArgumentType.getString(c, "home"), true)))))
+				.then(Commands.literal("unignore").then(Commands.argument("player", StringArgumentType.word())
+					.suggests((c, b) -> SharedSuggestionProvider.suggest(ignoredBy(c.getSource().getPlayerOrException().getUUID())
+							.stream().map(pair -> pair.split(" ")[0]).distinct(), b))
+					.then(Commands.argument("home", StringArgumentType.word())
+						.suggests((c, b) -> SharedSuggestionProvider.suggest(homesOf(c.getSource().getPlayerOrException().getUUID()), b))
+						.executes(c -> setIgnored(c.getSource().getPlayerOrException(), StringArgumentType.getString(c, "player"),
+								StringArgumentType.getString(c, "home"), false)))))
+				.then(Commands.literal("ignored").executes(c -> listIgnored(c.getSource().getPlayerOrException())))));
+	}
+
+	/** The names of this player's saved homes. */
+	private Set<String> homesOf(UUID owner) {
+		JsonObject homes = savedHomes.getAsJsonObject(owner.toString());
+		return homes == null ? Set.of() : homes.keySet();
+	}
+
+	/** What this player ignores, as "player home" with the player name in lower case. */
+	private List<String> ignoredBy(UUID owner) {
+		List<String> names = new ArrayList<>();
+		JsonArray saved = ignored.getAsJsonArray(owner.toString());
+		if (saved != null) saved.forEach(name -> names.add(name.getAsString()));
+		return names;
+	}
+
+	private static String ignoreKey(String player, String home) {
+		return player.toLowerCase(Locale.ROOT) + " " + home;
+	}
+
+	private int setIgnored(ServerPlayer owner, String player, String home, boolean ignore) {
+		List<String> pairs = ignoredBy(owner.getUUID());
+		String pair = ignoreKey(player, home);
+		pairs.remove(pair);
+		if (ignore) pairs.add(pair);
+		ignored.add(owner.getUUID().toString(), GSON.toJsonTree(pairs));
+		try {
+			Files.writeString(ignoredFile(), GSON.toJson(ignored));
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not save ignored players: {}", e.toString());
+		}
+		owner.sendSystemMessage(Component.literal((ignore ? "Ignoring " : "Warning you again about ") + player
+						+ " at your home " + home + ". ")
+				.append(button(ignore ? "Unignore" : "Ignore", ignore ? "unignore" : "ignore", player, home)));
+		return 1;
+	}
+
+	private int listIgnored(ServerPlayer owner) {
+		List<String> pairs = ignoredBy(owner.getUUID());
+		if (pairs.isEmpty()) {
+			owner.sendSystemMessage(Component.literal("You are not ignoring anyone."));
+		}
+		for (String pair : pairs) {
+			String[] parts = pair.split(" ", 2);
+			if (parts.length < 2) continue;
+			owner.sendSystemMessage(Component.literal(parts[0] + " at " + parts[1] + " ")
+					.append(button("Unignore", "unignore", parts[0], parts[1])));
+		}
+		return 1;
+	}
+
+	/** A pressable [label] in chat. */
+	private static Component button(String label, String action, String player, String home) {
+		String command = "/home " + action + " " + player + " " + home;
+		return Component.literal("[" + label + "]").withStyle(style -> style
+				.withColor(ChatFormatting.YELLOW)
+				.withBold(false)
+				.withClickEvent(new ClickEvent.RunCommand(command))
+				.withHoverEvent(new HoverEvent.ShowText(Component.literal(command))));
+	}
+
+	private static Path ignoredFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("cmap-home-ignores.json");
+	}
+
+	private void loadIgnored() {
+		try {
+			// the first version ignored a player at every home, so its file is dropped
+			Files.deleteIfExists(ignoredFile().resolveSibling("cmap-ignored.json"));
+			if (Files.exists(ignoredFile())) ignored = GSON.fromJson(Files.readString(ignoredFile()), JsonObject.class);
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not read ignored players: {}", e.toString());
+		}
+	}
+
+	/** Ids of the players in the owner's clan, from the clan mod's file. Empty without that mod. */
+	private static Set<String> clanmates(MinecraftServer server, String owner) {
+		Path file = server.getWorldPath(LevelResource.ROOT).resolve("clans.json");
+		if (Files.notExists(file)) return Set.of();
+		try {
+			for (JsonElement clan : GSON.fromJson(Files.readString(file), JsonObject.class).getAsJsonArray("clans")) {
+				JsonObject members = clan.getAsJsonObject().getAsJsonObject("members");
+				if (members.has(owner)) return members.keySet();
+			}
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not read clans: {}", e.toString());
+		}
+		return Set.of();
+	}
+
+	/** Tells online players, in bold red, when someone else comes near one of their homes. */
+	private void warnHomeOwners(MinecraftServer server) {
+		Path file = server.getWorldPath(LevelResource.ROOT).resolve("simple-tpa-homes.json");
+		if (Files.notExists(file)) return;
+		try {
+			long modified = Files.getLastModifiedTime(file).toMillis();
+			if (modified != savedHomesModified) {
+				savedHomes = GSON.fromJson(Files.readString(file), JsonObject.class);
+				savedHomesModified = modified;
+			}
+			Set<String> stillNear = new HashSet<>();
+			for (var owned : savedHomes.entrySet()) {
+				ServerPlayer owner = server.getPlayerList().getPlayer(UUID.fromString(owned.getKey()));
+				if (owner == null) continue;
+				List<String> skipped = ignoredBy(owner.getUUID());
+				Set<String> clanmates = clanmates(server, owner.getStringUUID());
+				for (var home : owned.getValue().getAsJsonObject().entrySet()) {
+					JsonObject spot = home.getValue().getAsJsonObject();
+					String dimension = spot.get("dimension").getAsString();
+					double x = spot.get("x").getAsDouble();
+					double z = spot.get("z").getAsDouble();
+					for (ServerPlayer visitor : server.getPlayerList().getPlayers()) {
+						if (visitor == owner || !visitor.level().dimension().identifier().toString().equals(dimension)) continue;
+						if (skipped.contains(ignoreKey(visitor.getName().getString(), home.getKey()))) continue;
+						if (clanmates.contains(visitor.getStringUUID())) continue;
+						// flat distance, so digging under or flying over a base counts too
+						double distance = Math.hypot(visitor.getX() - x, visitor.getZ() - z);
+						String visit = owned.getKey() + " " + home.getKey() + " " + visitor.getUUID();
+						if (distance <= ALERT_BLOCKS) {
+							stillNear.add(visit);
+							if (!alerted.contains(visit)) {
+								owner.sendSystemMessage(Component.literal(visitor.getName().getString() + " is in proximity of your \"" + home.getKey() + "\" ")
+										.withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+										.append(button("Ignore", "ignore", visitor.getName().getString(), home.getKey())));
+							}
+						} else if (distance <= ALERT_RESET_BLOCKS && alerted.contains(visit)) {
+							stillNear.add(visit);
+						}
+					}
+				}
+			}
+			alerted.clear();
+			alerted.addAll(stillNear);
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not check homes: {}", e.toString());
 		}
 	}
 
