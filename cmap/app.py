@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 import hmac
 import inventory
 import sqlite3
@@ -10,6 +11,7 @@ import time
 import json
 import os
 import re
+import tempfile
 import urllib.parse
 import urllib.request
 import uvicorn
@@ -259,10 +261,26 @@ def delete_map(body: dict):
 
 @app.get("/api/coordinates.db")
 def download_coordinates_db():
+    # The file on disk is not a whole database while it is being written: recent
+    # rows sit in the -wal file and pages change mid-send. Send a snapshot instead.
+    handle, snapshot = tempfile.mkstemp(suffix=".db")
+    os.close(handle)
+    try:
+        source = sqlite3.connect(DB_PATH, timeout=15)
+        target = sqlite3.connect(snapshot)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+    except Exception:
+        os.remove(snapshot)
+        raise
     return FileResponse(
-        DB_PATH,
+        snapshot,
         filename="coordinates.db",
         media_type="application/octet-stream",
+        background=BackgroundTask(os.remove, snapshot),
     )
 
 
