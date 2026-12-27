@@ -520,3 +520,4 @@ img {
 .player-popup.mini .inv-slot span { font-size: 7px; bottom: -2px; right: 0; }
 /* keep its full width near the right edge instead of wrapping */
 .player-popup.with-items { width: max-content; }
+.home-pin, .home-pin span { cursor: pointer !important; }

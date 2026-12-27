@@ -208,6 +208,9 @@ const BUILDS_3D = [];
 
 // Red pins on the players' /home spots, named like "Steve's base"
 let homeLayer = null;
+let homesShown = localStorage.getItem('homesShown') !== 'false';
+let homeFocus = null; // name of the one home of the followed player to show
+let followedHomes = []; // the followed player's home names in this dimension
 
 async function updateHomePins() {
     const target = map;
@@ -218,6 +221,10 @@ async function updateHomePins() {
         homes = await res.json();
     } catch { return; } // keep the pins already shown
     if (target !== map) return; // the map was rebuilt while waiting
+
+    followedHomes = homes.filter(h => h.owner === followedPlayer).map(h => h.name);
+    if (!homesShown) homes = [];
+    else if (followedHomes.includes(homeFocus)) homes = homes.filter(h => h.owner === followedPlayer && h.name === homeFocus);
 
     const key = JSON.stringify(homes);
     if (homeLayer?.options.homesKey === key && target.hasLayer(homeLayer)) return;
@@ -729,6 +736,7 @@ function focusPlayer(name) {
     const previous = followedPlayer;
     followedPlayer = name;
     localStorage.setItem('followedPlayer', name);
+    if (previous !== name) { homeFocus = null; updateHomePins(); }
     if (previous && previous !== name) refreshPlayerMarkerAppearance(previous);
     refreshPlayerMarkerAppearance(name);
     syncCoordinateDisplayToFollowed();
@@ -750,6 +758,8 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     const name = followedPlayer;
     followedPlayer = null;
     localStorage.removeItem('followedPlayer');
+    homeFocus = null;
+    updateHomePins();
     refreshPlayerMarkerAppearance(name);
     if (map) setCoordinateDisplayFromLatLng(map.getCenter());
     updatePlayerPanelToggleIcon();
@@ -1169,6 +1179,28 @@ function openDeleteDialog() {
     document.getElementById('deleteDialog').showModal();
 }
 
+function closeContextMenu() {
+    document.getElementById('contextMenu').classList.add('hidden');
+    document.removeEventListener('click', closeContextMenuOutside);
+}
+
+// toggles leave the menu open, so only a click outside it closes it
+function closeContextMenuOutside(e) {
+    if (!document.getElementById('contextMenu').contains(e.target)) closeContextMenu();
+}
+
+/** Writes the current state beside each toggle. */
+function refreshContextToggles() {
+    const set = (id, text) => { document.getElementById(id).querySelector('.ctx-value').textContent = text; };
+    set('toggleTileOutlinesBtn', tileOutlinesEnabled ? 'On' : 'Off');
+    set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
+    set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
+    set('toggleHomesBtn', homesShown ? 'On' : 'Off');
+    const focusBtn = document.getElementById('homeFocusBtn');
+    focusBtn.style.display = homesShown && followedPlayer && followedHomes.length ? '' : 'none';
+    set('homeFocusBtn', followedHomes.includes(homeFocus) ? homeFocus : 'All');
+}
+
 function createMapContextMenu(e) {
     if (e.target.closest('.home-pin')) { e.preventDefault(); return; } // homes have their own dialog
     e.preventDefault();
@@ -1184,10 +1216,7 @@ function createMapContextMenu(e) {
 
     document.getElementById('copyCoordinatesBtn').querySelector('.ctx-value').textContent = `${mc_x}, ${mc_z}`;
     document.getElementById('copyTileBtn').querySelector('.ctx-value').textContent = `${tileX} ${tileY}`;
-    document.getElementById('toggleTileOutlinesBtn').querySelector('.ctx-value').textContent = tileOutlinesEnabled ? 'On' : 'Off';
-    document.getElementById('playerVisibilityBtn').querySelector('.ctx-value').textContent = PLAYER_VISIBILITY_LABELS[playerVisibility];
-
-    const close = () => menu.classList.add('hidden');
+    const close = closeContextMenu;
     document.getElementById('copyCoordinatesBtn').onclick = () => { copyText(`${mc_x}, ${mc_z}`); close(); };
     document.getElementById('copyTileBtn').onclick = () => { copyText(`${tileX} ${tileY}`); close(); };
     document.getElementById('downloadDbBtn').onclick = () => {
@@ -1205,21 +1234,34 @@ function createMapContextMenu(e) {
     deleteBtn.style.display = deleteBtn.previousElementSibling.style.display = archived ? 'none' : '';
     document.getElementById('deleteMapBtn').onclick = () => { close(); openDeleteDialog(); };
     const solidBtn = document.getElementById('solidTrailsBtn');
-    solidBtn.querySelector('.ctx-value').textContent = document.body.classList.contains('solid-trails') ? 'On' : 'Off';
     solidBtn.onclick = () => {
         localStorage.setItem('solidTrails', String(document.body.classList.toggle('solid-trails')));
-        close();
+        refreshContextToggles();
+    };
+    document.getElementById('toggleHomesBtn').onclick = async () => {
+        homesShown = !homesShown;
+        localStorage.setItem('homesShown', String(homesShown));
+        refreshContextToggles();
+        await updateHomePins();
+        refreshContextToggles();
+    };
+    // All, then each of the followed player's homes, then All again
+    document.getElementById('homeFocusBtn').onclick = () => {
+        homeFocus = followedHomes[followedHomes.indexOf(homeFocus) + 1] ?? null;
+        refreshContextToggles();
+        updateHomePins();
     };
     const pinBtn = document.getElementById('addPinBtn');
     pinBtn.style.display = getCurrentServer() === 'stier-v1' && getCurrentDimension() === 'overworld' ? '' : 'none';
     pinBtn.onclick = () => { close(); openAddPinDialog(mc_x, mc_z); };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
-    document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); close(); };
-    document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); close(); };
+    document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); refreshContextToggles(); };
+    document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); refreshContextToggles(); };
+    refreshContextToggles();
 
     positionFloatingElement(menu, e.clientX ?? 0, e.clientY ?? 0);
-    setTimeout(() => document.addEventListener('click', close, { once: true }), 0);
+    setTimeout(() => document.addEventListener('click', closeContextMenuOutside), 0);
 }
 
 // =====================================================================
