@@ -42,3 +42,10 @@ foreach ($mod in Get-ChildItem $root -Directory | Where-Object { Test-Path (Join
 	(Get-Item (Join-Path $dist "$name-$version.jar")).LastWriteTimeUtc = [DateTime]::UtcNow
 }
 Write-Host "Latest jars are in $dist"
+
+# upload to the Minecraft server once .env has the FTP password (see README, Deploy mods)
+$envFile = Join-Path $root '.env'
+if ((Test-Path $envFile) -and (Select-String -Path $envFile -Pattern '^FTP_PASSWORD=.+' -Quiet)) {
+	python (Join-Path $root 'deploy-mods.py')
+	if ($LASTEXITCODE -ne 0) { throw 'The upload failed, the jars are still in dist' }
+}

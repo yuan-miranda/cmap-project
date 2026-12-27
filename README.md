@@ -97,6 +97,16 @@ Each world is kept separate under its world name. Many servers use the name `wor
 
 Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/` in the tiles repo; data sent without a name stays at the top, as `default`. The website shows a server picker once a second server has data.
 
+## Deploy mods
+
+`deploy-mods.py` uploads the newest jar of each of our mods in `dist/` to the Minecraft server over FTP and removes their older versions there. Other mods are not touched.
+
+1. Put the FTP password in `.env` after `FTP_PASSWORD=`. Git ignores this file.
+2. Check what it would do: `python deploy-mods.py --dry-run`
+3. Upload: `python deploy-mods.py`, then restart the Minecraft server.
+
+`build-mods.ps1` runs it automatically after building, once the password is set. To leave a mod off the server, add it to `SKIP_MODS` in `.env`.
+
 ## Data
 
 The tiles repo holds:
