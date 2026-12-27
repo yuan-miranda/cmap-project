@@ -45,7 +45,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /** /clan. Tags are set by running Custom Names' /name command as the server, so players need no extra permission. */
 public class ClanMod implements ModInitializer {
@@ -61,9 +60,6 @@ public class ClanMod implements ModInitializer {
 
 	// players whose ordinary chat goes to their clan, until they toggle it off or log out
 	private final java.util.Set<UUID> clanChat = new java.util.HashSet<>();
-
-	// players who only see public chat that names them
-	private static final java.util.Set<String> focused = new java.util.HashSet<>();
 
 	private static ClanMod instance;
 
@@ -81,28 +77,16 @@ public class ClanMod implements ModInitializer {
 		return true;
 	}
 
-	/** Whether public chat from someone else is kept from this player. */
-	public static boolean hidesChat(ServerPlayer player, String message) {
-		if (!focused.contains(player.getStringUUID())) return false;
-		String name = Pattern.quote(player.getScoreboardName());
-		return !Pattern.compile("(?<![A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])", Pattern.CASE_INSENSITIVE).matcher(message).find();
-	}
-
 	@Override
 	public void onInitialize() {
 		instance = this;
+		Chat.register();
+		Lock.register();
 		ServerLifecycleEvents.SERVER_STARTING.register(this::load);
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> save());
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
 			dispatcher.register(commands());
 			dispatcher.register(chatCommand("cc"));
-			dispatcher.register(literal("focus").executes(run(this, (c, server, player, id) -> {
-				boolean on = !focused.remove(id);
-				if (on) focused.add(id);
-				player.sendSystemMessage(on
-						? Component.empty().append(text("Focus on. Public chat is hidden unless it says your name. Clan chat and private messages still show.")).append(button("Off", "/focus"))
-						: text("Focus off. You see all chat."));
-			})));
 		});
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> !friendlyHit(victim, source));
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
@@ -140,14 +124,12 @@ public class ClanMod implements ModInitializer {
 		file = server.getWorldPath(LevelResource.ROOT).resolve("clans.json");
 		data = new Clans();
 		tagged.clear();
-		focused.clear();
 		toTag.clear();
 		try {
 			if (Files.exists(file)) {
 				JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
 				data = GSON.fromJson(saved, Clans.class);
 				if (saved.has("tagged")) saved.getAsJsonArray("tagged").forEach(id -> tagged.add(id.getAsString()));
-				if (saved.has("focused")) saved.getAsJsonArray("focused").forEach(id -> focused.add(id.getAsString()));
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.error("Could not read {}, clans will not be saved until it is fixed", file, e);
@@ -163,7 +145,6 @@ public class ClanMod implements ModInitializer {
 		try {
 			JsonObject saved = GSON.toJsonTree(data).getAsJsonObject();
 			saved.add("tagged", GSON.toJsonTree(tagged));
-			saved.add("focused", GSON.toJsonTree(focused));
 			Path temporary = file.resolveSibling("clans.json.tmp");
 			Files.writeString(temporary, GSON.toJson(saved));
 			Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
@@ -290,7 +271,7 @@ public class ClanMod implements ModInitializer {
 				.append(colored(name + ": ", ChatFormatting.AQUA))
 				.append(colored(message, ChatFormatting.WHITE));
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-			if (clan.members.containsKey(player.getStringUUID())) player.sendSystemMessage(line);
+			if (clan.members.containsKey(player.getStringUUID()) && !Chat.isMuted(player, sender.getScoreboardName())) player.sendSystemMessage(line);
 		}
 		LOGGER.info("[{}] {}: {}", Clans.visible(clan.name), name, message);
 	}

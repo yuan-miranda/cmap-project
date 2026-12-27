@@ -3,6 +3,9 @@ package net.yuanmiranda.clan.mixin;
 import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
+import net.minecraft.network.chat.LastSeenMessages;
+import net.yuanmiranda.clan.Chat;
 import net.yuanmiranda.clan.ClanMod;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -21,6 +24,17 @@ public class ClanChatMixin {
 
 	@Inject(method = "broadcastChatMessage", at = @At("HEAD"), cancellable = true)
 	private void clanChat(PlayerChatMessage message, CallbackInfo info) {
-		if (ClanMod.takeClanChat(player, message.signedContent())) info.cancel();
+		if (Chat.silenced(player) || ClanMod.takeClanChat(player, message.signedContent())) info.cancel();
+	}
+
+	// timed out players: stopped here, before a bridge copies the command
+	@Inject(method = "performUnsignedChatCommand", at = @At("HEAD"), cancellable = true)
+	private void timeoutCommand(String command, CallbackInfo info) {
+		if (Chat.silencedCommand(player, command)) info.cancel();
+	}
+
+	@Inject(method = "performSignedChatCommand", at = @At("HEAD"), cancellable = true)
+	private void timeoutSignedCommand(ServerboundChatCommandSignedPacket packet, LastSeenMessages lastSeen, CallbackInfo info) {
+		if (Chat.silencedCommand(player, packet.command())) info.cancel();
 	}
 }

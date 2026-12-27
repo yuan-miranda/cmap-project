@@ -28,11 +28,40 @@ Logs: `journalctl -u cmap-app -u cmap-runner -u caddy -f`
 
 ## Update
 
-No need to stop anything first. This downloads the new code and restarts the services:
+Download the new code and restart the services:
 
 ```bash
-git -C cmap-project pull && bash cmap-project/setup.sh
+cd cmap-project && git pull && systemctl restart cmap-app cmap-runner
 ```
+
+Then press Ctrl+F5 on the map.
+
+Run `bash setup.sh` instead of the restart only when `setup.sh` itself changed or an update needs new packages.
+
+## Disk space
+
+The runner amends its tiles commit every minute. Git keeps the replaced versions on the server, which can fill the disk. When the disk is full, the site answers with error 500 (deleting a home fails, for example).
+
+Run this once on each new server, from `cmap-project/cmap`, so old versions are removed automatically:
+
+```bash
+git -C tiles config core.logAllRefUpdates false
+git -C tiles config gc.pruneExpire 1.hour.ago
+```
+
+If the disk is already full, run the two lines above, then:
+
+```bash
+systemctl stop cmap-runner
+journalctl --vacuum-size=50M; apt-get clean
+rm -f tiles/.git/index.lock
+git -C tiles reflog expire --expire=now --all
+git -C tiles prune --expire=now
+git -C tiles gc --prune=now
+systemctl start cmap-runner
+```
+
+This keeps the current map but removes the server's old versions of the tiles. Check with `df -h /`.
 
 ## Stop and start
 
