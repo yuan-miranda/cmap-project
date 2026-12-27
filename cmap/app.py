@@ -88,6 +88,17 @@ conn.execute("""
         dimension TEXT
     )
 """)
+# Homes someone asked to delete on the page, waiting for the Minecraft server to do it
+conn.execute("""
+    CREATE TABLE IF NOT EXISTS home_deletions (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        server TEXT,
+        owner  TEXT,
+        name   TEXT,
+        x      INTEGER,
+        z      INTEGER
+    )
+""")
 conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
@@ -242,6 +253,47 @@ def receive_homes(body: dict):
     with conn:
         conn.execute("DELETE FROM homes WHERE server = ?", (server,))
         conn.executemany("INSERT INTO homes (server, owner, name, x, z, dimension) VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.close()
+    return {"status": "success"}
+
+
+@app.post("/api/homes/delete")
+def request_home_deletion(body: dict):
+    check_password(body)
+    server = clean_name(body.get("server"))
+    try:
+        home = (server, str(body["owner"]), str(body["name"]), int(body["x"]), int(body["z"]))
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Bad home")
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        found = conn.execute("SELECT 1 FROM homes WHERE server = ? AND owner = ? AND name = ? AND x = ? AND z = ?", home).fetchone()
+        if found:
+            conn.execute("INSERT INTO home_deletions (server, owner, name, x, z) VALUES (?, ?, ?, ?, ?)", home)
+    conn.close()
+    if not found:
+        raise HTTPException(status_code=404, detail="No such home")
+    return {"status": "queued"}
+
+
+@app.get("/api/homes/deletions")
+def list_home_deletions(server: str = DEFAULT):
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    rows = conn.execute("SELECT id, owner, name, x, z FROM home_deletions WHERE server = ?", (clean_name(server),)).fetchall()
+    conn.close()
+    return [{"id": id, "owner": owner, "name": name, "x": x, "z": z} for id, owner, name, x, z in rows]
+
+
+@app.post("/api/homes/deletions/done")
+def finish_home_deletions(body: dict):
+    server = clean_name(body.get("server"))
+    try:
+        ids = [(int(id), server) for id in body["ids"]]
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Bad ids")
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    with conn:
+        conn.executemany("DELETE FROM home_deletions WHERE id = ? AND server = ?", ids)
     conn.close()
     return {"status": "success"}
 

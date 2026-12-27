@@ -227,8 +227,9 @@ async function updateHomePins() {
         const label = `${home.owner}'s ${home.name}`;
         const text = document.createElement('span'); // as text, so a name is never read as HTML
         text.textContent = label;
-        L.marker([CENTER.y - home.z, CENTER.x + home.x], { icon: pin3dIcon(), title: label })
+        L.marker([CENTER.y - home.z, CENTER.x + home.x], { icon: homeIcon(), title: label })
             .bindTooltip(text, { direction: 'top', offset: [0, -8] })
+            .on('contextmenu', () => openDeleteHomeDialog(home, label))
             .addTo(homeLayer);
     }
 }
@@ -258,6 +259,20 @@ function pin3dIcon() {
 
 function pinToBuild({ id, name, x, z }) {
     return { id, map: 'stier', name, x, z, distance: 400 };
+}
+
+function homeIcon() {
+    return L.divIcon({ className: 'map-icon pin-3d home-pin', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
+}
+
+function openDeleteHomeDialog(home, label) {
+    document.getElementById('contextMenu').classList.add('hidden');
+    openPinDialog({
+        title: `Delete ${label}? It is removed from the game.`, button: 'Delete', askName: false, busy: 'Deleting...',
+        failed: 'Could not delete the home',
+        send: (password) => postPins('/api/homes/delete', { server: getCurrentServer(), password, ...home }),
+        onDone: () => alert('Sent. The home disappears once the Minecraft server has removed it, usually within 30 seconds.'),
+    });
 }
 
 // The pinning password, kept only in this page: a reload or closing the tab forgets it
@@ -1155,6 +1170,7 @@ function openDeleteDialog() {
 }
 
 function createMapContextMenu(e) {
+    if (e.target.closest('.home-pin')) { e.preventDefault(); return; } // homes have their own dialog
     e.preventDefault();
     closeBuildPreview();
     closePlayerPopup();

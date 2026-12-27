@@ -133,6 +133,7 @@ public class CmapFabric implements ModInitializer {
 			}
 
 			if (server.getTickCount() % HOMES_TICKS == 0) {
+				deleteRequestedHomes(server);
 				sendHomes(server);
 			}
 
@@ -211,6 +212,51 @@ public class CmapFabric implements ModInitializer {
 					});
 		} catch (Exception e) {
 			LOGGER.warn("[CmapFabric] Could not read homes: {}", e.toString());
+		}
+	}
+
+	/** Carries out the home deletions asked for on the web map, through Simple TPA's /removehome. */
+	private void deleteRequestedHomes(MinecraftServer server) {
+		if (server.getCommands().getDispatcher().getRoot().getChild("removehome") == null) return;
+		String name = serverName;
+		HttpRequest request = HttpRequest.newBuilder(URI.create(API_HOMES + "/deletions?server=" + name)).build();
+		HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+				.thenAccept(response -> {
+					if (response.statusCode() != 200) return;
+					JsonArray asked = GSON.fromJson(response.body(), JsonArray.class);
+					if (!asked.isEmpty()) server.execute(() -> deleteHomes(server, name, asked));
+				})
+				.exceptionally(e -> {
+					LOGGER.warn("[CmapFabric] Could not check for home deletions: {}", e.getMessage());
+					return null;
+				});
+	}
+
+	private void deleteHomes(MinecraftServer server, String name, JsonArray asked) {
+		try {
+			Path namesFile = FabricLoader.getInstance().getConfigDir().resolve("cmap-names.json");
+			JsonObject names = GSON.fromJson(Files.readString(namesFile), JsonObject.class);
+			JsonArray done = new JsonArray();
+			for (JsonElement element : asked) {
+				JsonObject home = element.getAsJsonObject();
+				for (var player : names.entrySet()) {
+					if (!player.getValue().getAsString().equals(home.get("owner").getAsString())) continue;
+					server.getCommands().getDispatcher().execute("removehome " + player.getKey() + " " + home.get("name").getAsString()
+							+ " " + home.get("x").getAsInt() + " " + home.get("z").getAsInt(),
+							server.createCommandSourceStack().withSuppressedOutput());
+				}
+				done.add(home.get("id").getAsInt());
+			}
+			JsonObject body = new JsonObject();
+			body.addProperty("server", name);
+			body.add("ids", done);
+			HttpRequest request = HttpRequest.newBuilder(URI.create(API_HOMES + "/deletions/done"))
+					.header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body)))
+					.build();
+			HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.discarding());
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not delete homes: {}", e.toString());
 		}
 	}
 
@@ -347,6 +393,8 @@ public class CmapFabric implements ModInitializer {
 						if (visitor == owner || !visitor.level().dimension().identifier().toString().equals(dimension)) continue;
 						if (skipped.contains(ignoreKey(visitor.getName().getString(), home.getKey()))) continue;
 						if (clanmates.contains(visitor.getStringUUID())) continue;
+						// spectators, creative players and admins are not a threat to a base
+						if (visitor.isSpectator() || visitor.isCreative() || server.getPlayerList().isOp(visitor.nameAndId())) continue;
 						// flat distance, so digging under or flying over a base counts too
 						double distance = Math.hypot(visitor.getX() - x, visitor.getZ() - z);
 						String visit = owned.getKey() + " " + home.getKey() + " " + visitor.getUUID();

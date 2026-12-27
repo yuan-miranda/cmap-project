@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** The clans and their rules. No Minecraft code here, so it can be tested on its own. */
 public class Clans {
-	public static final int MAX_MEMBERS = 8, MAX_DESCRIPTION = 100;
+	public static final int MAX_DESCRIPTION = 100;
 	private static final Pattern FORMATTING = Pattern.compile("&#[0-9a-fA-F]{6}|&[0-9a-fk-orA-FK-OR]");
 
 	/** A message for the player who asked for something that is not allowed. */
@@ -35,6 +35,7 @@ public class Clans {
 		public String description; // may be null; with & formatting codes
 		public long created;
 		public boolean showRanks = true;
+		public boolean pvp = true; // whether clanmates can hurt each other
 		public int nextRankId = 3;
 		public List<Rank> ranks = new ArrayList<>(); // leader first, member last, officer ranks between
 		public Map<String, Member> members = new LinkedHashMap<>(); // by player id
@@ -152,7 +153,6 @@ public class Clans {
 	public Clan request(String by, String target, String targetName) {
 		Clan clan = requireOfficer(by);
 		if (of(target) != null) throw new Refused(targetName + " is already in a clan.");
-		if (clan.members.size() >= MAX_MEMBERS) throw new Refused("Your clan is full.");
 		if (clan.requests.putIfAbsent(target, targetName) != null) throw new Refused(targetName + " already has a request from your clan.");
 		return clan;
 	}
@@ -161,7 +161,6 @@ public class Clans {
 		Clan clan = find(clanName);
 		if (clan == null || !clan.requests.containsKey(id)) throw new Refused("You have no request from " + clanName + ".");
 		if (of(id) != null) throw new Refused("Leave your clan first.");
-		if (clan.members.size() >= MAX_MEMBERS) throw new Refused("That clan is full.");
 		join(clan, id, player, clan.ranks.getLast().id, clan.requests.get(id), now);
 		clans.forEach(c -> c.requests.remove(id));
 		return clan;

@@ -10,9 +10,9 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -25,6 +25,9 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /** /clan. Tags are set by running Custom Names' /name command as the server, so players need no extra permission. */
 public class ClanMod implements ModInitializer {
@@ -58,26 +62,49 @@ public class ClanMod implements ModInitializer {
 	// players whose ordinary chat goes to their clan, until they toggle it off or log out
 	private final java.util.Set<UUID> clanChat = new java.util.HashSet<>();
 
+	// players who only see public chat that names them
+	private static final java.util.Set<String> focused = new java.util.HashSet<>();
+
+	private static ClanMod instance;
+
+	/** Sends a message typed with clan chat on to the clan. True means it must not reach public chat. */
+	public static boolean takeClanChat(ServerPlayer sender, String message) {
+		if (instance == null || !instance.clanChat.contains(sender.getUUID())) return false;
+		Clans.Clan clan = instance.data.of(sender.getStringUUID());
+		if (clan != null) {
+			instance.say(sender.level().getServer(), clan, sender, message);
+		} else {
+			// never turn a message meant for a clan into a public one
+			instance.clanChat.remove(sender.getUUID());
+			sender.sendSystemMessage(text("You are no longer in a clan, so that was not sent. Clan chat is off."));
+		}
+		return true;
+	}
+
+	/** Whether public chat from someone else is kept from this player. */
+	public static boolean hidesChat(ServerPlayer player, String message) {
+		if (!focused.contains(player.getStringUUID())) return false;
+		String name = Pattern.quote(player.getScoreboardName());
+		return !Pattern.compile("(?<![A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])", Pattern.CASE_INSENSITIVE).matcher(message).find();
+	}
+
 	@Override
 	public void onInitialize() {
+		instance = this;
 		ServerLifecycleEvents.SERVER_STARTING.register(this::load);
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> save());
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
 			dispatcher.register(commands());
 			dispatcher.register(chatCommand("cc"));
+			dispatcher.register(literal("focus").executes(run(this, (c, server, player, id) -> {
+				boolean on = !focused.remove(id);
+				if (on) focused.add(id);
+				player.sendSystemMessage(on
+						? Component.empty().append(text("Focus on. Public chat is hidden unless it says your name. Clan chat and private messages still show.")).append(button("Off", "/focus"))
+						: text("Focus off. You see all chat."));
+			})));
 		});
-		ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, sender, params) -> {
-			if (!clanChat.contains(sender.getUUID())) return true;
-			Clans.Clan clan = data.of(sender.getStringUUID());
-			if (clan != null) {
-				say(sender.level().getServer(), clan, sender, message.signedContent());
-			} else {
-				// never turn a message meant for a clan into a public one
-				clanChat.remove(sender.getUUID());
-				sender.sendSystemMessage(text("You are no longer in a clan, so that was not sent. Clan chat is off."));
-			}
-			return false;
-		});
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register((victim, source, amount) -> !friendlyHit(victim, source));
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
 				toTag.put(handler.getPlayer().getUUID(), server.getTickCount() + TAG_DELAY_TICKS));
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
@@ -96,18 +123,31 @@ public class ClanMod implements ModInitializer {
 		});
 	}
 
+	/**
+	 * A melee hit or projectile between clanmates whose clan has pvp off.
+	 * Explosions, lava and the like are left alone, whoever caused them.
+	 */
+	private boolean friendlyHit(LivingEntity victim, DamageSource source) {
+		if (!(victim instanceof ServerPlayer target) || !(source.getEntity() instanceof ServerPlayer attacker) || target == attacker) return false;
+		if (source.getDirectEntity() != attacker && !(source.getDirectEntity() instanceof Projectile)) return false;
+		Clans.Clan clan = data.of(target.getStringUUID());
+		return clan != null && !clan.pvp && clan.members.containsKey(attacker.getStringUUID());
+	}
+
 	// ---- saving ----
 
 	private void load(MinecraftServer server) {
 		file = server.getWorldPath(LevelResource.ROOT).resolve("clans.json");
 		data = new Clans();
 		tagged.clear();
+		focused.clear();
 		toTag.clear();
 		try {
 			if (Files.exists(file)) {
 				JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
 				data = GSON.fromJson(saved, Clans.class);
 				if (saved.has("tagged")) saved.getAsJsonArray("tagged").forEach(id -> tagged.add(id.getAsString()));
+				if (saved.has("focused")) saved.getAsJsonArray("focused").forEach(id -> focused.add(id.getAsString()));
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.error("Could not read {}, clans will not be saved until it is fixed", file, e);
@@ -123,6 +163,7 @@ public class ClanMod implements ModInitializer {
 		try {
 			JsonObject saved = GSON.toJsonTree(data).getAsJsonObject();
 			saved.add("tagged", GSON.toJsonTree(tagged));
+			saved.add("focused", GSON.toJsonTree(focused));
 			Path temporary = file.resolveSibling("clans.json.tmp");
 			Files.writeString(temporary, GSON.toJson(saved));
 			Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
@@ -387,7 +428,7 @@ public class ClanMod implements ModInitializer {
 					if (data.clans.isEmpty()) player.sendSystemMessage(text("There are no clans yet."));
 					for (Clans.Clan clan : data.clans) {
 						player.sendSystemMessage(Component.empty().append(styled(clan.name))
-								.append(text(" (" + clan.members.size() + "/" + Clans.MAX_MEMBERS + ")"))
+								.append(text(" (" + clan.members.size() + ")"))
 								.append(button("Info", "/clan info " + Clans.visible(clan.name))));
 					}
 				})))
@@ -468,6 +509,15 @@ public class ClanMod implements ModInitializer {
 							data.describe(clan, arg(c, "text"));
 							announce(server, clan, "The clan description was updated.");
 						}))))
+				.then(literal("pvp").then(word("on|off")
+						.suggests((c, b) -> SharedSuggestionProvider.suggest(List.of("on", "off"), b))
+						.executes(run(this, (c, server, player, id) -> {
+							String value = arg(c, "on|off");
+							if (!value.equals("on") && !value.equals("off")) throw new Clans.Refused("Use on or off.");
+							Clans.Clan clan = data.requireLeader(id);
+							clan.pvp = value.equals("on");
+							announce(server, clan, "PvP between clanmates is now " + value + ".");
+						}))))
 				.then(literal("disband")
 						.executes(run(this, (c, server, player, id) -> {
 							data.requireLeader(id);
@@ -541,8 +591,10 @@ public class ClanMod implements ModInitializer {
 		viewer.sendSystemMessage(colored("Created: ", ChatFormatting.GRAY)
 				.append(colored(DATE.format(Instant.ofEpochSecond(clan.created)) + " by " + clan.createdBy, ChatFormatting.WHITE)));
 		viewer.sendSystemMessage(colored("Members: ", ChatFormatting.GRAY)
-				.append(colored(clan.members.size() + "/" + Clans.MAX_MEMBERS, ChatFormatting.WHITE))
+				.append(colored(String.valueOf(clan.members.size()), ChatFormatting.WHITE))
 				.append(colored(" (" + online + " online)", ChatFormatting.GREEN)));
+		viewer.sendSystemMessage(colored("Clan PvP: ", ChatFormatting.GRAY)
+				.append(colored(clan.pvp ? "on" : "off", ChatFormatting.WHITE)));
 		for (Clans.Rank rank : clan.ranks) {
 			var holders = clan.members.entrySet().stream().filter(e -> e.getValue().rank == rank.id).toList();
 			if (holders.isEmpty()) continue;
@@ -626,6 +678,7 @@ public class ClanMod implements ModInitializer {
 			line(player, "description <text>", "Describe your clan", "/clan description We build big");
 			line(player, "name <name>", "Change the clan name", "/clan name &9Wolves");
 			line(player, "transfer <player>", "Hand over leadership", "/clan transfer Steve");
+			line(player, "pvp <on|off>", "Let clanmates hit each other, or not", "/clan pvp off");
 			line(player, "disband", "Delete the clan", "/clan disband");
 		}
 	}

@@ -100,7 +100,9 @@ With Simple TPA homes, an online player gets a bold red chat message when someon
 
 Press **[Ignore]** on a warning to stop hearing about that player at that home, and **[Unignore]** to undo it. The commands are `/home ignore <player> <home>`, `/home unignore <player> <home>` and `/home ignored`.
 
-Players in the same clan (from `clan-mod`) do not trigger warnings for each other.
+Players in the same clan (from `clan-mod`) do not trigger warnings for each other. Spectators, creative players and operators never trigger them.
+
+Right-click a home on the web map to delete it. This needs the delete password (see Delete a map), and the Minecraft server removes the home within about 30 seconds, or when it is next running.
 
 ## STIER v1 recap
 

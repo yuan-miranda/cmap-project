@@ -3,6 +3,7 @@ package net.yuanmiranda.trial.mixin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.vault.VaultServerData;
 import net.yuanmiranda.trial.RewardTimes;
+import net.yuanmiranda.trial.VaultCooldown;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -46,11 +47,11 @@ public class VaultServerDataMixin implements RewardTimes {
 		refresh();
 	}
 
-	/** Forgets players who were rewarded an hour ago. One from before this mod gets an hour from now. */
+	/** Forgets players who were rewarded longer ago than the cooldown. One from before this mod starts counting now. */
 	@Unique
 	private void refresh() {
 		long now = System.currentTimeMillis();
-		rewardedPlayers.removeIf(id -> now - rewardTimes.computeIfAbsent(id, k -> now) >= 60 * 60 * 1000L);
+		rewardedPlayers.removeIf(id -> now - rewardTimes.computeIfAbsent(id, k -> now) >= VaultCooldown.millis());
 		rewardTimes.keySet().retainAll(rewardedPlayers);
 	}
 }

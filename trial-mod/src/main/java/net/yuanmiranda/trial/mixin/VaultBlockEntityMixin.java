@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Map;
 import java.util.UUID;
 
-/** Saves the reward times with the vault, so a restart does not restart the hour. */
+/** Saves the reward times with the vault, so a restart does not restart the cooldown. */
 @Mixin(VaultBlockEntity.class)
 public class VaultBlockEntityMixin {
 	@Unique
