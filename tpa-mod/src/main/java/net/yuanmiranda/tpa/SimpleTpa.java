@@ -19,6 +19,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -127,6 +128,19 @@ public class SimpleTpa implements ModInitializer {
 			dispatcher.register(literal("deny")
 				.executes(c -> deny(c, null))
 				.then(playerArg().executes(c -> deny(c, StringArgumentType.getString(c, "name")))));
+			// for staff: delete another player's home by name, also while they are offline
+			dispatcher.register(literal("delhome")
+				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+				.then(Commands.argument("player", GameProfileArgument.gameProfile())
+					.then(word()
+						.suggests((c, b) -> {
+							Set<String> names = new java.util.TreeSet<>();
+							for (var profile : GameProfileArgument.getGameProfiles(c, "player")) {
+								names.addAll(homes.getOrDefault(profile.id().toString(), Map.of()).keySet());
+							}
+							return SharedSuggestionProvider.suggest(names, b);
+						})
+						.executes(this::deleteOthersHome))));
 			// run by the cmap mod when a home is deleted on the web map
 			dispatcher.register(literal("removehome")
 				.requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
@@ -315,6 +329,25 @@ public class SimpleTpa implements ModInitializer {
 		saveHomes();
 		say(p, "Home " + home + " deleted.");
 		return 1;
+	}
+
+	private int deleteOthersHome(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+		String home = StringArgumentType.getString(c, "name");
+		int deleted = 0;
+		for (var profile : GameProfileArgument.getGameProfiles(c, "player")) {
+			Map<String, Spot> theirs = homes.get(profile.id().toString());
+			if (theirs == null || theirs.remove(home) == null) {
+				String list = theirs == null || theirs.isEmpty() ? "none" : String.join(", ", theirs.keySet());
+				c.getSource().sendFailure(Component.literal(profile.name() + " has no home called " + home + ". Their homes: " + list));
+				continue;
+			}
+			saveHomes();
+			deleted++;
+			c.getSource().sendSuccess(() -> Component.literal("Deleted " + profile.name() + "'s home " + home + "."), false);
+			ServerPlayer p = c.getSource().getServer().getPlayerList().getPlayer(profile.id());
+			if (p != null) say(p, "Staff deleted your home " + home + ".");
+		}
+		return deleted;
 	}
 
 	/** Turns down requests to you. With nothing to turn down, or a name you asked, takes back your own. */

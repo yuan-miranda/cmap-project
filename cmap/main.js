@@ -209,8 +209,6 @@ const BUILDS_3D = [];
 // Red pins on the players' /home spots, named like "Steve's base"
 let homeLayer = null;
 let homesShown = localStorage.getItem('homesShown') !== 'false';
-let homeFocus = null; // name of the one home of the followed player to show
-let followedHomes = []; // the followed player's home names in this dimension
 
 async function updateHomePins() {
     const target = map;
@@ -222,9 +220,8 @@ async function updateHomePins() {
     } catch { return; } // keep the pins already shown
     if (target !== map) return; // the map was rebuilt while waiting
 
-    followedHomes = homes.filter(h => h.owner === followedPlayer).map(h => h.name);
     if (!homesShown) homes = [];
-    else if (followedHomes.includes(homeFocus)) homes = homes.filter(h => h.owner === followedPlayer && h.name === homeFocus);
+    else if (followedPlayer) homes = homes.filter(h => h.owner === followedPlayer); // following shows only theirs
 
     const key = JSON.stringify(homes);
     if (homeLayer?.options.homesKey === key && target.hasLayer(homeLayer)) return;
@@ -736,7 +733,7 @@ function focusPlayer(name) {
     const previous = followedPlayer;
     followedPlayer = name;
     localStorage.setItem('followedPlayer', name);
-    if (previous !== name) { homeFocus = null; updateHomePins(); }
+    if (previous !== name) updateHomePins();
     if (previous && previous !== name) refreshPlayerMarkerAppearance(previous);
     refreshPlayerMarkerAppearance(name);
     syncCoordinateDisplayToFollowed();
@@ -758,7 +755,6 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     const name = followedPlayer;
     followedPlayer = null;
     localStorage.removeItem('followedPlayer');
-    homeFocus = null;
     updateHomePins();
     refreshPlayerMarkerAppearance(name);
     if (map) setCoordinateDisplayFromLatLng(map.getCenter());
@@ -1196,9 +1192,6 @@ function refreshContextToggles() {
     set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
     set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
     set('toggleHomesBtn', homesShown ? 'On' : 'Off');
-    const focusBtn = document.getElementById('homeFocusBtn');
-    focusBtn.style.display = homesShown && followedPlayer && followedHomes.length ? '' : 'none';
-    set('homeFocusBtn', followedHomes.includes(homeFocus) ? homeFocus : 'All');
 }
 
 function createMapContextMenu(e) {
@@ -1244,12 +1237,6 @@ function createMapContextMenu(e) {
         refreshContextToggles();
         await updateHomePins();
         refreshContextToggles();
-    };
-    // All, then each of the followed player's homes, then All again
-    document.getElementById('homeFocusBtn').onclick = () => {
-        homeFocus = followedHomes[followedHomes.indexOf(homeFocus) + 1] ?? null;
-        refreshContextToggles();
-        updateHomePins();
     };
     const pinBtn = document.getElementById('addPinBtn');
     pinBtn.style.display = getCurrentServer() === 'stier-v1' && getCurrentDimension() === 'overworld' ? '' : 'none';
