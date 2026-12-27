@@ -1232,8 +1232,7 @@ function createMapContextMenu(e) {
     };
     document.getElementById('deleteMapBtn').querySelector('.ctx-value').textContent = getCurrentServer();
     const deleteBtn = document.getElementById('deleteMapBtn');
-    const archived = getCurrentServer() in ARCHIVE_LABELS;
-    deleteBtn.style.display = deleteBtn.previousElementSibling.style.display = archived ? 'none' : '';
+    deleteBtn.style.display = deleteBtn.previousElementSibling.style.display = 'none'; // Delete Map is hidden for now
     document.getElementById('deleteMapBtn').onclick = () => { close(); openDeleteDialog(); };
     const solidBtn = document.getElementById('solidTrailsBtn');
     solidBtn.onclick = () => {
