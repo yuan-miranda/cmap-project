@@ -30,7 +30,9 @@ let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
 let tileOutlinesEnabled = localStorage.getItem('tileOutlinesEnabled') === 'true';
 let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
-let followedPlayer = localStorage.getItem('followedPlayer') || null;
+let followedPlayer = localStorage.getItem('followedPlayer') || null; // the selected player
+let cameraFocus = localStorage.getItem('cameraFocus') === 'true'; // the map stays on them
+let centerOnce = false; // jump to them once after selecting
 
 const playerMarkers = {};
 const edgeIndicatorEls = {};
@@ -209,7 +211,7 @@ const BUILDS_3D = [];
 // Red pins on the players' /home spots, named like "Steve's base"
 let homeLayer = null;
 let homesShown = localStorage.getItem('homesShown') !== 'false';
-let focusedHomesOnly = localStorage.getItem('focusedHomesOnly') === 'true'; // only the followed player's
+let focusedHomesOnly = localStorage.getItem('focusedHomesOnly') === 'true'; // only the selected player's
 
 async function updateHomePins() {
     const target = map;
@@ -634,7 +636,7 @@ function setCoordinateDisplayFromLatLng({ lng, lat }) {
 }
 
 function syncCoordinateDisplayToFollowed() {
-    if (!followedPlayer) return false;
+    if (!followedPlayer || !cameraFocus) return false;
     const entry = playerMarkers[followedPlayer];
     if (!entry) return false;
     setCoordinateDisplay(entry.mc_x, entry.mc_z);
@@ -667,6 +669,7 @@ function addPlayerMarker(icon, y, x, playerName) {
     applyMarkerTitle(marker, playerName);
     marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
+        focusPlayer(playerName, { jump: false }); // clicking a head selects it
         closePlayerPopup();
         openPlayerPopup(playerName);
     });
@@ -715,7 +718,7 @@ function switchDimension(dimension) {
 }
 
 function syncFollowedPlayerView(animate = true) {
-    if (!map || !followedPlayer) return;
+    if (!map || !followedPlayer || !(cameraFocus || centerOnce)) return;
     const entry = playerMarkers[followedPlayer];
     if (!entry) return;
     syncCoordinateDisplayToFollowed();
@@ -724,11 +727,12 @@ function syncFollowedPlayerView(animate = true) {
         if (!pendingFollowDimensionSwitch) switchDimension(entry.dimension);
         return;
     }
+    centerOnce = false;
     const target = entry.marker.getLatLng();
     if (!map.getCenter().equals(target)) map.setView(target, map.getZoom(), { animate });
 }
 
-function focusPlayer(name) {
+function focusPlayer(name, { jump = true } = {}) {
     const entry = playerMarkers[name];
     if (!entry) return;
     const previous = followedPlayer;
@@ -740,7 +744,8 @@ function focusPlayer(name) {
     syncCoordinateDisplayToFollowed();
     if (playerVisibility === 'followed-only') applyPlayerVisibility();
     updatePlayerPanel();
-    if (entry.dimension && entry.dimension !== getCurrentDimension()) {
+    centerOnce = jump;
+    if (jump && entry.dimension && entry.dimension !== getCurrentDimension()) {
         switchDimension(entry.dimension);
     } else {
         syncFollowedPlayerView(true);
@@ -954,7 +959,7 @@ function updatePlayerPanel() {
             <img class="player-panel-avatar${entry.online ? '' : ' player-offline'}${isFollowed ? ' player-followed' : ''}"
                 src="${getPlayerAvatarUrl(name)}" alt="${name}">
             <span class="player-panel-name">${name}</span>
-            ${isFollowed ? '<span class="player-panel-following">Following</span>' : ''}
+            ${isFollowed ? '<span class="player-panel-following">Selected</span>' : ''}
             ${diffDim ? `<span class="player-panel-dim">${entry.dimension.replace('the_', '')}</span>` : ''}
         </div>`;
     }).join('');
@@ -1126,7 +1131,7 @@ function openPlayerPopup(name) {
     document.getElementById('playerPopupCoords').textContent = `x: ${entry.mc_x}  z: ${entry.mc_z}`;
 
     const followBtn = document.getElementById('playerPopupFollowBtn');
-    followBtn.textContent = followedPlayer === name ? 'Unfollow' : 'Follow';
+    followBtn.textContent = followedPlayer === name ? 'Unselect' : 'Select';
     followBtn.onclick = () => {
         followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
         closePlayerPopup();
@@ -1194,6 +1199,7 @@ function refreshContextToggles() {
     set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
     set('toggleHomesBtn', homesShown ? 'On' : 'Off');
     document.getElementById('focusedHomesBtn').style.display = homesShown ? '' : 'none';
+    set('focusPlayerBtn', cameraFocus ? 'On' : 'Off');
     set('focusedHomesBtn', focusedHomesOnly ? 'On' : 'Off');
 }
 
@@ -1233,6 +1239,12 @@ function createMapContextMenu(e) {
     solidBtn.onclick = () => {
         localStorage.setItem('solidTrails', String(document.body.classList.toggle('solid-trails')));
         refreshContextToggles();
+    };
+    document.getElementById('focusPlayerBtn').onclick = () => {
+        cameraFocus = !cameraFocus;
+        localStorage.setItem('cameraFocus', String(cameraFocus));
+        refreshContextToggles();
+        syncFollowedPlayerView(true);
     };
     document.getElementById('focusedHomesBtn').onclick = () => {
         focusedHomesOnly = !focusedHomesOnly;
