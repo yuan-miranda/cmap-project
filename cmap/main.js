@@ -209,6 +209,7 @@ const BUILDS_3D = [];
 // Red pins on the players' /home spots, named like "Steve's base"
 let homeLayer = null;
 let homesShown = localStorage.getItem('homesShown') !== 'false';
+let focusedHomesOnly = localStorage.getItem('focusedHomesOnly') === 'true'; // only the followed player's
 
 async function updateHomePins() {
     const target = map;
@@ -221,7 +222,7 @@ async function updateHomePins() {
     if (target !== map) return; // the map was rebuilt while waiting
 
     if (!homesShown) homes = [];
-    else if (followedPlayer) homes = homes.filter(h => h.owner === followedPlayer); // following shows only theirs
+    else if (focusedHomesOnly && followedPlayer) homes = homes.filter(h => h.owner === followedPlayer);
 
     const key = JSON.stringify(homes);
     if (homeLayer?.options.homesKey === key && target.hasLayer(homeLayer)) return;
@@ -1192,6 +1193,8 @@ function refreshContextToggles() {
     set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
     set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
     set('toggleHomesBtn', homesShown ? 'On' : 'Off');
+    document.getElementById('focusedHomesBtn').style.display = homesShown ? '' : 'none';
+    set('focusedHomesBtn', focusedHomesOnly ? 'On' : 'Off');
 }
 
 function createMapContextMenu(e) {
@@ -1230,6 +1233,12 @@ function createMapContextMenu(e) {
     solidBtn.onclick = () => {
         localStorage.setItem('solidTrails', String(document.body.classList.toggle('solid-trails')));
         refreshContextToggles();
+    };
+    document.getElementById('focusedHomesBtn').onclick = () => {
+        focusedHomesOnly = !focusedHomesOnly;
+        localStorage.setItem('focusedHomesOnly', String(focusedHomesOnly));
+        refreshContextToggles();
+        updateHomePins();
     };
     document.getElementById('toggleHomesBtn').onclick = async () => {
         homesShown = !homesShown;
