@@ -11,6 +11,17 @@ const OFFLINE_THRESHOLD_S = 60;
 const POLL_INTERVAL_MS = 3_000;
 const EDGE_MARGIN = 64;
 
+// Lines on the map: around the area with tiles, around each tile, or the same for 16x16 chunks
+const GRID_LABELS = {
+    'outline': 'Outline',
+    'grid': 'Grid',
+    'chunk-outline': 'Chunks (outline)',
+    'chunk-grid': 'Chunks (grid)',
+};
+const CHUNK_SIZE = 16;
+const CHUNK_GRID_MIN_ZOOM = -2; // further out the boxes would run together, so only their outline is drawn
+const CHUNK_OUTLINE_MIN_ZOOM = -4; // a chunk is 1 pixel here; further out the tile outline is drawn
+
 const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
 const PLAYER_VISIBILITY_LABELS = {
     'all': 'All',
@@ -28,7 +39,7 @@ let map, tileLayer;
 let intervalId = null;
 let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
-let tileOutlinesEnabled = localStorage.getItem('tileOutlinesEnabled') === 'true';
+let gridMode = localStorage.getItem('gridMode') || (localStorage.getItem('tileOutlinesEnabled') === 'true' ? 'grid' : 'outline');
 let worldView = localStorage.getItem('mapView') === 'world'; // top-down world instead of trails
 let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
 let followedPlayer = localStorage.getItem('followedPlayer') || null; // the selected player
@@ -546,15 +557,144 @@ function updateOverview() {
     if (!overviewLayer) return;
     for (const { el } of Object.values(overviewLayer._tiles)) paintOverview(el, overviewLayer.options.dimension);
 }
-// Lines around the tiles that exist. Grid on: a box per tile. Grid off: only the outer border.
+/** The grid mode to draw at this zoom level. */
+function shownGridMode() {
+    const zoom = map.getZoom();
+    if (gridMode.startsWith('chunk') && zoom < CHUNK_OUTLINE_MIN_ZOOM) return 'outline';
+    if (gridMode === 'chunk-grid' && zoom < CHUNK_GRID_MIN_ZOOM) return 'chunk-outline';
+    return gridMode;
+}
+
+// Which of a tile's 32x32 chunks have anything drawn on them, read from the tile's image
+const CHUNKS_PER_TILE = TILE_SIZE / CHUNK_SIZE;
+const MAX_MASK_JOBS = 6;
+const chunkMasks = new Map(); // tile path -> { url, mask }; the old mask stays until the new one is read
+const maskQueue = new Map(); // tile path -> url
+let maskJobs = 0;
+let chunkRedraw = null;
+
+function getChunkMask(key) {
+    if (!tileVersions.has(key)) return null;
+    const url = tileUrl(key), path = url.split('?')[0];
+    const saved = chunkMasks.get(path);
+    if (saved?.url !== url && maskQueue.get(path) !== url) {
+        maskQueue.set(path, url);
+        runMaskQueue();
+    }
+    return saved?.mask;
+}
+
+function runMaskQueue() {
+    while (maskJobs < MAX_MASK_JOBS && maskQueue.size) {
+        const [path, url] = maskQueue.entries().next().value;
+        maskQueue.delete(path);
+        const saved = chunkMasks.get(path) ?? {};
+        chunkMasks.set(path, { url, mask: saved.mask });
+        maskJobs++;
+        readChunkMask(url)
+            .then(mask => { chunkMasks.set(path, { url, mask }); })
+            .catch(() => { chunkMasks.set(path, saved); }) // try again on the next refresh
+            .finally(() => {
+                maskJobs--;
+                runMaskQueue();
+                chunkRedraw ??= setTimeout(() => { chunkRedraw = null; chunkGridLayer?.redrawLines(); }, 150);
+            });
+    }
+}
+
+async function readChunkMask(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status);
+    const bitmap = await createImageBitmap(await res.blob());
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = TILE_SIZE;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const { data } = context.getImageData(0, 0, TILE_SIZE, TILE_SIZE);
+    const mask = new Uint8Array(CHUNKS_PER_TILE ** 2);
+    for (let i = 3, pixel = 0; i < data.length; i += 4, pixel++) {
+        if (data[i]) mask[(pixel >> 13) * CHUNKS_PER_TILE + ((pixel & 511) >> 4)] = 1;
+    }
+    return mask;
+}
+
+/** Lines around the chunks that have something on them. */
+const ChunkGridLayer = L.GridLayer.extend({
+    options: { tileSize: TILE_SIZE, minZoom: CHUNK_OUTLINE_MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25 },
+    createTile(coords) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = TILE_SIZE;
+        canvas.coords = coords;
+        this.drawLines(canvas);
+        return canvas;
+    },
+    redrawLines() {
+        for (const { el } of Object.values(this._tiles)) this.drawLines(el);
+    },
+    drawLines(canvas) {
+        const { x, y, z } = canvas.coords;
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
+        const boxes = shownGridMode() === 'chunk-grid';
+        const root = `${getServerPrefix()}${getCurrentDimension()}/tile_`;
+        const size = CHUNK_SIZE * 2 ** z; // screen pixels per chunk
+        // the canvas's corner, in screen pixels from 0, 0 of the world
+        const left = x * TILE_SIZE - CENTER.x * 2 ** z, top = y * TILE_SIZE + CENTER.y * 2 ** z;
+        const firstX = Math.floor(left / size), lastX = Math.ceil((left + TILE_SIZE) / size) - 1;
+        const firstZ = Math.floor(top / size), lastZ = Math.ceil((top + TILE_SIZE) / size) - 1;
+        const tileOf = (chunk) => Math.floor(chunk / CHUNKS_PER_TILE);
+
+        const masks = new Map();
+        const maskAt = (tileX, tileZ) => {
+            const id = `${tileX}_${tileZ}`;
+            if (!masks.has(id)) masks.set(id, getChunkMask(`${root}${id}.png`));
+            return masks.get(id);
+        };
+        const cell = (mask, chunkX, chunkZ) => mask ? mask[(chunkZ & 31) * CHUNKS_PER_TILE + (chunkX & 31)] : 0;
+
+        for (let tileX = tileOf(firstX); tileX <= tileOf(lastX); tileX++) {
+            for (let tileZ = tileOf(firstZ); tileZ <= tileOf(lastZ); tileZ++) {
+                // each chunk draws its left and top side; the other two belong to the chunks after it
+                const here = maskAt(tileX, tileZ), west = maskAt(tileX - 1, tileZ), north = maskAt(tileX, tileZ - 1);
+                if (!here && !west && !north) continue;
+                const startX = tileX * CHUNKS_PER_TILE, startZ = tileZ * CHUNKS_PER_TILE;
+                for (let cz = Math.max(firstZ, startZ); cz <= Math.min(lastZ, startZ + CHUNKS_PER_TILE - 1); cz++) {
+                    for (let cx = Math.max(firstX, startX); cx <= Math.min(lastX, startX + CHUNKS_PER_TILE - 1); cx++) {
+                        const own = cell(here, cx, cz);
+                        const before = cx === startX ? cell(west, cx - 1, cz) : cell(here, cx - 1, cz);
+                        const above = cz === startZ ? cell(north, cx, cz - 1) : cell(here, cx, cz - 1);
+                        const px = cx * size - left, pz = cz * size - top;
+                        if (boxes ? own || before : own !== before) context.fillRect(px, pz, 1, size);
+                        if (boxes ? own || above : own !== above) context.fillRect(px, pz, size, 1);
+                    }
+                }
+            }
+        }
+    },
+});
+let chunkGridLayer = null;
+
+// Lines around the tiles that exist. Grid: a box per tile. Outline: only the outer border.
 let tileGridLayer = null;
 let tileGridKeys = '';
 
 function applyTileOutlineState() {
     if (!map) return;
+    const mode = shownGridMode();
+    if (mode.startsWith('chunk')) {
+        tileGridLayer?.remove();
+        tileGridLayer = null;
+        if (chunkGridLayer && map.hasLayer(chunkGridLayer)) chunkGridLayer.redrawLines();
+        else chunkGridLayer = new ChunkGridLayer().addTo(map);
+        return;
+    }
+    chunkGridLayer?.remove();
+    chunkGridLayer = null;
+
     const root = `${getServerPrefix()}${getCurrentDimension()}/`;
     const keys = [...tileVersions.keys()].filter(key => key.startsWith(root)).sort();
-    const state = `${tileOutlinesEnabled}|${keys.join()}`;
+    const state = `${mode}|${keys.join()}`;
     // nothing to redraw if the same lines are already on this map
     if (tileGridLayer && map.hasLayer(tileGridLayer) && state === tileGridKeys) return;
 
@@ -571,7 +711,7 @@ function applyTileOutlineState() {
             [[[north, east], [south, east]], `${x + 1},${z}`],
         ];
         for (const [line, neighbour] of sides) {
-            if (tileOutlinesEnabled || !exists.has(neighbour)) lines.push(line);
+            if (mode === 'grid' || !exists.has(neighbour)) lines.push(line);
         }
     }
 
@@ -580,13 +720,12 @@ function applyTileOutlineState() {
     tileGridLayer = L.polyline(lines, { interactive: false, color: '#000', opacity: 0.25, weight: 1 }).addTo(map);
 }
 
-function setTileOutlinesEnabled(enabled) {
-    tileOutlinesEnabled = enabled;
-    localStorage.setItem('tileOutlinesEnabled', String(enabled));
+function cycleGridMode() {
+    const modes = Object.keys(GRID_LABELS);
+    gridMode = modes[(modes.indexOf(gridMode) + 1) % modes.length];
+    localStorage.setItem('gridMode', gridMode);
     applyTileOutlineState();
 }
-
-function toggleTileOutlines() { setTileOutlinesEnabled(!tileOutlinesEnabled); }
 
 // =====================================================================
 // MAP SETUP & COORDINATES
@@ -623,6 +762,7 @@ function createMapInstance() {
         document.documentElement.style.setProperty('--icon-size', `${Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0))}px`);
     };
     map.on('zoomend', showZoom);
+    map.on('zoomend', () => { if (gridMode.startsWith('chunk')) applyTileOutlineState(); }); // it depends on the zoom
     showZoom();
 }
 
@@ -1196,7 +1336,7 @@ function closeContextMenuOutside(e) {
 /** Writes the current state beside each toggle. */
 function refreshContextToggles() {
     const set = (id, text) => { document.getElementById(id).querySelector('.ctx-value').textContent = text; };
-    set('toggleTileOutlinesBtn', tileOutlinesEnabled ? 'On' : 'Off');
+    set('toggleTileOutlinesBtn', GRID_LABELS[gridMode]);
     set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
     set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
     set('toggleHomesBtn', homesShown ? 'On' : 'Off');
@@ -1265,7 +1405,7 @@ function createMapContextMenu(e) {
     pinBtn.onclick = () => { close(); openAddPinDialog(mc_x, mc_z); };
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
-    document.getElementById('toggleTileOutlinesBtn').onclick = () => { toggleTileOutlines(); refreshContextToggles(); };
+    document.getElementById('toggleTileOutlinesBtn').onclick = () => { cycleGridMode(); refreshContextToggles(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); refreshContextToggles(); };
     refreshContextToggles();
 
@@ -1380,7 +1520,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initEventListeners();
     initViewSelector();
     initDimensionSelector(); // triggers first map load + player fetch
-    setTileOutlinesEnabled(tileOutlinesEnabled);
+    applyTileOutlineState();
     applyPlayerVisibility();
     startInterval();
 });
