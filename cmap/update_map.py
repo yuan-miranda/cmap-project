@@ -186,6 +186,19 @@ def push_tiles():
     except subprocess.CalledProcessError as e:
         print(f"Git routine failed: {e.stderr or e}")
 
+
+def prune_tiles():
+    """Deletes the replaced versions of the tiles that git keeps after each amended commit."""
+    try:
+        # git's own cleanup repacks everything, which runs out of memory on a small server
+        git("config", "gc.auto", "0")
+        git("config", "core.logAllRefUpdates", "false")
+        git("reflog", "expire", "--expire=now", "--all")
+        git("prune", "--expire=now")
+    except subprocess.CalledProcessError as e:
+        print(f"Git cleanup failed: {e.stderr or e}")
+
+
 if __name__ == "__main__":
     update_heatmap_tiles()
     push_tiles()

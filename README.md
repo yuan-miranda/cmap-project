@@ -42,14 +42,9 @@ Run `bash setup.sh` instead of the restart only when `setup.sh` itself changed o
 
 The runner amends its tiles commit every minute. Git keeps the replaced versions on the server, which can fill the disk. When the disk is full, the site answers with error 500 (deleting a home fails, for example).
 
-Run this once on each new server, from `cmap-project/cmap`, so old versions are removed automatically:
+The runner deletes those old versions when it starts and once an hour after that. Git's own cleanup is turned off because it runs out of memory on a small server.
 
-```bash
-git -C tiles config core.logAllRefUpdates false
-git -C tiles config gc.pruneExpire 1.hour.ago
-```
-
-If the disk is already full, run the two lines above, then:
+If the disk is already full, run this from `cmap-project/cmap`:
 
 ```bash
 systemctl stop cmap-runner
@@ -57,7 +52,6 @@ journalctl --vacuum-size=50M; apt-get clean
 rm -f tiles/.git/index.lock
 git -C tiles reflog expire --expire=now --all
 git -C tiles prune --expire=now
-git -C tiles gc --prune=now
 systemctl start cmap-runner
 ```
 
