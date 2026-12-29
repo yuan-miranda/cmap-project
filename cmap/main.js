@@ -3,9 +3,9 @@
 // =====================================================================
 
 const TILE_SIZE = 512;
-const MIN_ZOOM = -6; // each step below 0 halves the scale
+const MIN_ZOOM = -10; // each step below 0 halves the scale
 const MAX_ZOOM = 6;
-const RESOLUTION = 131072;
+const RESOLUTION = 131072; // only sets where 0, 0 sits in Leaflet's coordinates; not a map limit
 const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
 const POLL_INTERVAL_MS = 3_000;
@@ -491,34 +491,36 @@ function runShrinkQueue() {
 function paintOverview(canvas, dimension) {
     const { coords, drawn } = canvas;
     const span = 2 ** -coords.z; // world tiles along each side
-    const size = TILE_SIZE / span; // screen pixels per world tile
+    const size = canvas.width / span; // canvas pixels per world tile
     const firstX = coords.x * span - CENTER.x / TILE_SIZE;
     const firstZ = coords.y * span + CENTER.y / TILE_SIZE;
-    for (let col = 0; col < span; col++) {
-        for (let row = 0; row < span; row++) {
-            const key = tileKey(dimension, firstX + col, firstZ + row);
-            const version = tileVersions.get(key);
-            if (!version || drawn.get(key) === version) continue;
-            drawn.set(key, version);
-            const url = tileUrl(key);
-            shrinkQueue.push(async () => {
-                if (canvas.unloaded || drawn.get(key) !== version) return;
-                try {
-                    const res = await fetch(url);
-                    if (!res.ok) throw new Error(res.status);
-                    const bitmap = await createImageBitmap(await res.blob(),
-                        { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
-                    if (drawn.get(key) === version) {
-                        const context = canvas.getContext('2d');
-                        context.clearRect(col * size, row * size, size, size);
-                        context.drawImage(bitmap, col * size, row * size);
-                    }
-                    bitmap.close();
-                } catch {
-                    drawn.delete(key); // try again on the next refresh
+    const root = `${getServerPrefix()}${dimension}/tile_`;
+    // Go through the tiles that exist: far out, a canvas covers up to a million mostly empty spots
+    for (const [key, version] of tileVersions) {
+        if (!key.startsWith(root)) continue;
+        const [x, z] = key.slice(root.length, -4).split('_').map(Number);
+        const col = x - firstX, row = z - firstZ;
+        if (col < 0 || row < 0 || col >= span || row >= span) continue;
+        if (drawn.get(key) === version) continue;
+        drawn.set(key, version);
+        const url = tileUrl(key);
+        shrinkQueue.push(async () => {
+            if (canvas.unloaded || drawn.get(key) !== version) return;
+            try {
+                const res = await fetch(url);
+                if (!res.ok) throw new Error(res.status);
+                const bitmap = await createImageBitmap(await res.blob(),
+                    { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
+                if (drawn.get(key) === version) {
+                    const context = canvas.getContext('2d');
+                    context.clearRect(col * size, row * size, size, size);
+                    context.drawImage(bitmap, col * size, row * size);
                 }
-            });
-        }
+                bitmap.close();
+            } catch {
+                drawn.delete(key); // try again on the next refresh
+            }
+        });
     }
     runShrinkQueue();
 }
@@ -528,7 +530,7 @@ const OverviewLayer = L.GridLayer.extend({
     createTile(coords) {
         const canvas = document.createElement('canvas');
         canvas.className = 'overview-tile';
-        canvas.width = canvas.height = TILE_SIZE;
+        canvas.width = canvas.height = Math.max(TILE_SIZE, 2 ** -coords.z); // at least 1px per world tile
         canvas.coords = coords;
         canvas.drawn = new Map();
         paintOverview(canvas, this.options.dimension);
@@ -598,8 +600,6 @@ function createMapInstance() {
         minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
         zoomSnap: 1, zoomDelta: 1,
         zoomControl: false,
-        maxBounds: [[0, RESOLUTION], [-RESOLUTION, 0]],
-        maxBoundsViscosity: 0.7,
         attributionControl: false,
     }).setView([savedLat, savedLng], savedZoom);
 
@@ -617,8 +617,8 @@ function createMapInstance() {
     map.on('zoomanim', ({ center, zoom }) => placePlayerCard({ center, zoom }));
     const showZoom = () => {
         document.getElementById('zoomDisplay').textContent = map.getZoom();
-        // Map icons are 16px, and 2px smaller for each level below 0 so they don't hide the trails
-        document.documentElement.style.setProperty('--icon-size', `${16 + 2 * Math.min(map.getZoom(), 0)}px`);
+        // Map icons are 16px, and 2px smaller for each level below 0 down to 4px, so they don't hide the trails
+        document.documentElement.style.setProperty('--icon-size', `${Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0))}px`);
     };
     map.on('zoomend', showZoom);
     showZoom();

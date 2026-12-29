@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Villager Book Tracker</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#222;--mute:#6b665c;--line:#d8d2c4;--ok:#d7f5d0;--okline:#2e8b2e}
+@media (prefers-color-scheme:dark){:root{--bg:#17161a;--card:#222126;--ink:#eee;--mute:#9b98a3;--line:#38363f;--ok:#173d1b;--okline:#4ec04e}}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:20px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 8px}
+.mute{color:var(--mute)}
+textarea{box-sizing:border-box;width:100%;height:80px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px monospace}
+button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 12px;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:13px;padding:3px 9px}
+.chip.have{background:var(--ok);border-color:var(--okline)}
+.chip.skip{opacity:.4;text-decoration:line-through}
+#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card header{display:flex;justify-content:space-between;gap:8px;align-items:start}
+.card b.t{font-size:15px}
+.trade{border:1px solid var(--line);border-radius:6px;padding:5px 8px;margin-top:6px}
+.trade.need{background:var(--ok);border-color:var(--okline);border-width:2px;font-weight:600}
+.trade small{display:block;color:var(--mute);font-weight:400}
+</style>
+</head>
+<body>
+<main>
+<h1>Villager Book Tracker</h1>
+<div class="mute">Paste the JSON from <b>Copy JSON</b>. Cards are saved in this browser. <b style="color:var(--okline)">Green</b> = the trade you need from that villager.</div>
+<p><textarea id="in" placeholder="Paste villager JSON here (Ctrl+V)"></textarea></p>
+<button id="add">Add villager</button> <label><input type="checkbox" id="max" checked> Max level only</label> <span id="msg" class="mute" role="status"></span>
+<h2 id="progress">Loading…</h2>
+<div class="mute">Still need to roll (click to ignore one):</div><p class="chips" id="missing"></p>
+<div class="mute">Already covered:</div><p class="chips" id="have"></p>
+<h2>Villagers</h2>
+<div id="cards"></div>
+</main>
+<script>
+const ROMAN=['','I','II','III','IV','V'];
+const ENCH={};
+[[5,'sharpness smite bane_of_arthropods efficiency power impaling density'],
+[4,'protection fire_protection blast_protection projectile_protection feather_falling piercing breach'],
+[3,'depth_strider fortune looting loyalty luck_of_the_sea lunge lure quick_charge respiration riptide sweeping_edge thorns unbreaking'],
+[2,'fire_aspect knockback punch frost_walker'],
+[1,'aqua_affinity channeling flame infinity multishot silk_touch mending binding_curse vanishing_curse']]
+.forEach(([m,s])=>s.split(' ').forEach(k=>ENCH[k]=m));
+const SPECIAL={binding_curse:'Curse of Binding',vanishing_curse:'Curse of Vanishing'};
+const nice=k=>SPECIAL[k]||k.split('_').map((w,i)=>i&&(w==='of'||w==='the')?w:w[0].toUpperCase()+w.slice(1)).join(' ');
+const label=(k,l)=>nice(k)+(ENCH[k]===1?'':' '+(ROMAN[l]||l));
+const strip=s=>String(s).replace(/^minecraft:/,'');
+const $=id=>document.getElementById(id);
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+
+let villagers={},skip=new Set();
+
+function books(trade){
+  return Object.entries(trade.result?.enchantments||{}).map(([k,l])=>[strip(k),Number(l)]).filter(([k])=>k in ENCH && strip(trade.result.id)==='enchanted_book');
+}
+function itemText(i){
+  const ench=Object.entries(i.enchantments||{}).map(([k,l])=>label(strip(k),l));
+  return i.count+' × '+(ench.length?ench.join(', '):i.name||strip(i.id));
+}
+const title=v=>v.data.nametag||v.data.name||'Villager';
+
+function render(){
+  const maxOnly=$('max').checked, list=Object.entries(villagers).sort((a,b)=>a[1].added-b[1].added);
+  const owner={}, green=new Set();
+  // the villager saved first keeps each book; within one villager the cheapest offer wins
+  for(const [id,v] of list){
+    const found={};
+    v.data.trades.forEach((t,n)=>{for(const [k,l] of books(t)){
+      if(skip.has(k)||owner[k]||(maxOnly&&l<ENCH[k]))continue;
+      const price=t.cost?.[0]?.count??99, best=found[k];
+      if(!best||l>best.l||(l===best.l&&price<best.price))found[k]={n,l,price};
+    }});
+    for(const k in found){owner[k]={id,who:title(v),l:found[k].l};green.add(id+'/'+found[k].n)}
+  }
+  const wanted=Object.keys(ENCH).filter(k=>!skip.has(k)), done=wanted.filter(k=>owner[k]);
+  $('progress').textContent=done.length+' of '+wanted.length+' books covered';
+  $('missing').replaceChildren(...Object.keys(ENCH).filter(k=>!owner[k]).map(k=>{
+    const b=el('button',label(k,ENCH[k]),'chip'+(skip.has(k)?' skip':''));b.onclick=()=>toggle(k);return b}));
+  $('have').replaceChildren(...done.map(k=>{const s=el('span',label(k,owner[k].l)+' · '+owner[k].who,'chip have');s.style.border='1px solid var(--okline)';s.style.borderRadius='6px';return s}));
+  $('cards').replaceChildren(...list.map(([id,v])=>{
+    const d=v.data, c=el('div',null,'card'), h=el('header'), left=el('div');
+    left.append(el('b',title(v),'t'));
+    const p=d.position;
+    left.append(el('div',[d.nametag?d.name:null,d.level,p?p.x+', '+p.y+', '+p.z:null,d.dimension?strip(d.dimension):null].filter(Boolean).join(' · '),'mute'));
+    const del=el('button','Delete');
+    del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Sure?';setTimeout(()=>del.textContent='Delete',3000)}else remove(id)};
+    h.append(left,del);c.append(h);
+    if(![...green].some(g=>g.startsWith(id+'/')))c.append(el('div','Nothing new you need here','mute'));
+    d.trades.forEach((t,n)=>{
+      const need=green.has(id+'/'+n), r=el('div',null,'trade'+(need?' need':''));
+      r.append(el('span',(need?'✔ ':'')+(t.cost||[]).map(itemText).join(' + ')+' → '+itemText(t.result)));
+      for(const [k,l] of books(t)){
+        if(need)continue;
+        const why=skip.has(k)?'ignored':owner[k]?'already covered by '+owner[k].who:(maxOnly&&l<ENCH[k])?'not max level':'';
+        if(why)r.append(el('small',why));
+      }
+      c.append(r);
+    });
+    return c;
+  }));
+}
+
+function parse(text){
+  text=text.trim();
+  let x;try{x=JSON.parse(text)}catch(e){x=JSON.parse('['+text.replace(/,\s*$/,'').replace(/}\s*{/g,'},{')+']')}
+  const all=Array.isArray(x)?x:[x];
+  if(!all.length||!all.every(v=>v&&Array.isArray(v.trades)&&v.trades.every(t=>t&&t.result)))throw new Error('not villager JSON');
+  return all;
+}
+function keyOf(v){
+  if(v.uuid)return String(v.uuid).replace(/[^A-Za-z0-9-]/g,'');
+  const s=JSON.stringify([v.name,v.nametag,v.position,v.trades.map(t=>t.result)]);
+  let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;
+  return 'h'+(h>>>0);
+}
+function cache(){try{localStorage.setItem('vbook',JSON.stringify({villagers,skip:[...skip]}))}catch(e){$('msg').textContent='Could not save in this browser.'}}
+
+function add(){
+  let all;try{all=parse($('in').value)}catch(e){$('msg').textContent='That is not a full villager JSON.';return}
+  for(const data of all){
+    const id=keyOf(data), old=villagers[id];
+    villagers[id]={added:old?old.added:Date.now()+Math.random(),data};
+    $('msg').textContent=(old?'Updated ':'Saved ')+(data.nametag||data.name||'villager');
+  }
+  $('in').value='';render();cache();
+}
+function remove(id){delete villagers[id];render();cache()}
+function toggle(k){skip.has(k)?skip.delete(k):skip.add(k);render();cache()}
+$('add').onclick=add;
+$('in').addEventListener('paste',()=>setTimeout(add,0));
+$('max').onchange=render;
+try{const s=JSON.parse(localStorage.getItem('vbook'));if(s){villagers=s.villagers||{};skip=new Set(s.skip)}}catch(e){}
+render();
+</script>
+</body>
+</html>

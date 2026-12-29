@@ -1,0 +1,11 @@
+{
+	"schemaVersion": 1,
+	"id": "villager-export",
+	"version": "${version}",
+	"name": "Villager Export",
+	"description": "Copies a villager's trades to the clipboard as JSON.",
+	"authors": ["yuanmiranda"],
+	"environment": "client",
+	"entrypoints": { "client": ["net.yuanmiranda.villagerexport.VillagerExport"] },
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}
