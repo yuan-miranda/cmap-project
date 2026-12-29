@@ -15,6 +15,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import uvicorn
+import world
 from servers import ARCHIVES, DEFAULT, clean_name, prefix
 
 app = FastAPI()
@@ -108,7 +109,35 @@ def list_tiles(dimension: str, server: str = DEFAULT):
     """[x, z, version] of every tile. The version changes whenever the tile is redrawn."""
     if dimension not in ("overworld", "nether", "the_end"):
         raise HTTPException(status_code=404, detail="Unknown dimension")
-    folder = os.path.join(server_folder(server), dimension)
+    return tiles_in(os.path.join(server_folder(server), dimension))
+
+
+@app.get("/api/world/{dimension}")
+def list_world_tiles(dimension: str, server: str = DEFAULT):
+    """Like list_tiles, for the top-down world view."""
+    if dimension not in world.DIMENSIONS:
+        raise HTTPException(status_code=404, detail="Unknown dimension")
+    return tiles_in(os.path.join(world.folder(server), dimension))
+
+
+@app.post("/api/world")
+def receive_world(data: dict):
+    try:
+        world.save(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True}
+
+
+@app.get("/world/{path:path}")
+def get_world_tile(path: str):
+    full_path = world.tile_path(path)
+    if not full_path or not os.path.isfile(full_path):
+        raise HTTPException(status_code=404, detail="No such tile")
+    return FileResponse(full_path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def tiles_in(folder):
     try:
         entries = list(os.scandir(folder))
     except FileNotFoundError:

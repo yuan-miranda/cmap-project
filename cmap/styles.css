@@ -72,6 +72,7 @@ body {
 }
 
 #serverName,
+#mapView,
 #dimensionType {
     font-size: 12px;
     font-weight: 700;
@@ -89,6 +90,7 @@ body {
 }
 
 #serverName option,
+#mapView option,
 #dimensionType option {
     font-weight: normal;
     color: #fff;
@@ -96,6 +98,7 @@ body {
 }
 
 #serverName:focus,
+#mapView:focus,
 #dimensionType:focus {
     outline: 1px solid rgba(255, 255, 255, 0.35);
     outline-offset: 1px;
@@ -451,8 +454,8 @@ img {
 .delete-status:empty { display: none; }
 
 /* Solid Black: drawn pixels turn black whatever their shade; empty ones stay transparent */
-.solid-trails img[data-tile],
-.solid-trails canvas.overview-tile {
+.solid-trails:not(.world-view) img[data-tile],
+.solid-trails:not(.world-view) canvas.overview-tile {
     filter: brightness(0);
 }
 
@@ -521,3 +524,5 @@ img {
 /* keep its full width near the right edge instead of wrapping */
 .player-popup.with-items { width: max-content; }
 .home-pin, .home-pin span { cursor: pointer !important; }
+
+.world-view #solidTrailsBtn { display: none; }
