@@ -19,8 +19,6 @@ const GRID_LABELS = {
     'chunk-grid': 'Chunks (grid)',
 };
 const CHUNK_SIZE = 16;
-const CHUNK_GRID_MIN_ZOOM = -2; // further out the boxes would run together, so only their outline is drawn
-const CHUNK_OUTLINE_MIN_ZOOM = -4; // a chunk is 1 pixel here; further out the tile outline is drawn
 
 const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
 const PLAYER_VISIBILITY_LABELS = {
@@ -557,14 +555,6 @@ function updateOverview() {
     if (!overviewLayer) return;
     for (const { el } of Object.values(overviewLayer._tiles)) paintOverview(el, overviewLayer.options.dimension);
 }
-/** The grid mode to draw at this zoom level. */
-function shownGridMode() {
-    const zoom = map.getZoom();
-    if (gridMode.startsWith('chunk') && zoom < CHUNK_OUTLINE_MIN_ZOOM) return 'outline';
-    if (gridMode === 'chunk-grid' && zoom < CHUNK_GRID_MIN_ZOOM) return 'chunk-outline';
-    return gridMode;
-}
-
 // Which of a tile's 32x32 chunks have anything drawn on them, read from the tile's image
 const CHUNKS_PER_TILE = TILE_SIZE / CHUNK_SIZE;
 const MAX_MASK_JOBS = 6;
@@ -621,7 +611,7 @@ async function readChunkMask(url) {
 
 /** Lines around the chunks that have something on them. */
 const ChunkGridLayer = L.GridLayer.extend({
-    options: { tileSize: TILE_SIZE, minZoom: CHUNK_OUTLINE_MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25 },
+    options: { tileSize: TILE_SIZE, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25 },
     createTile(coords) {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = TILE_SIZE;
@@ -636,7 +626,7 @@ const ChunkGridLayer = L.GridLayer.extend({
         const { x, y, z } = canvas.coords;
         const context = canvas.getContext('2d');
         context.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
-        const boxes = shownGridMode() === 'chunk-grid';
+        const boxes = gridMode === 'chunk-grid';
         const root = `${getServerPrefix()}${getCurrentDimension()}/tile_`;
         const size = CHUNK_SIZE * 2 ** z; // screen pixels per chunk
         // the canvas's corner, in screen pixels from 0, 0 of the world
@@ -653,8 +643,36 @@ const ChunkGridLayer = L.GridLayer.extend({
         };
         const cell = (mask, chunkX, chunkZ) => mask ? mask[(chunkZ & 31) * CHUNKS_PER_TILE + (chunkX & 31)] : 0;
 
-        for (let tileX = tileOf(firstX); tileX <= tileOf(lastX); tileX++) {
-            for (let tileZ = tileOf(firstZ); tileZ <= tileOf(lastZ); tileZ++) {
+        // a chunk of 1 pixel or less: mark the pixels that have a line in them, all at once
+        const image = size <= 1 ? context.createImageData(TILE_SIZE, TILE_SIZE) : null;
+        const pixels = image && new Uint32Array(image.data.buffer);
+        const line = (px, pz, width, height) => {
+            if (pixels) pixels[Math.floor(pz) * TILE_SIZE + Math.floor(px)] = 0xff000000;
+            else context.fillRect(px, pz, width, height);
+        };
+
+        // far out a canvas covers up to a million tiles, so go through the ones that exist instead
+        const nearTiles = new Map(); // column -> rows
+        const minX = tileOf(firstX), maxX = tileOf(lastX), minZ = tileOf(firstZ), maxZ = tileOf(lastZ);
+        const addTile = (tileX, tileZ) => {
+            if (tileX < minX || tileX > maxX || tileZ < minZ || tileZ > maxZ) return;
+            if (!nearTiles.has(tileX)) nearTiles.set(tileX, new Set());
+            nearTiles.get(tileX).add(tileZ);
+        };
+        if ((maxX - minX + 1) * (maxZ - minZ + 1) <= 256) {
+            for (let tileX = minX; tileX <= maxX; tileX++) for (let tileZ = minZ; tileZ <= maxZ; tileZ++) addTile(tileX, tileZ);
+        } else {
+            for (const key of tileVersions.keys()) {
+                if (!key.startsWith(root)) continue;
+                const [tileX, tileZ] = key.slice(root.length, -4).split('_').map(Number);
+                addTile(tileX, tileZ);
+                addTile(tileX + 1, tileZ); // these draw its last lines
+                addTile(tileX, tileZ + 1);
+            }
+        }
+
+        for (const [tileX, rows] of nearTiles) {
+            for (const tileZ of rows) {
                 // each chunk draws its left and top side; the other two belong to the chunks after it
                 const here = maskAt(tileX, tileZ), west = maskAt(tileX - 1, tileZ), north = maskAt(tileX, tileZ - 1);
                 if (!here && !west && !north) continue;
@@ -665,12 +683,13 @@ const ChunkGridLayer = L.GridLayer.extend({
                         const before = cx === startX ? cell(west, cx - 1, cz) : cell(here, cx - 1, cz);
                         const above = cz === startZ ? cell(north, cx, cz - 1) : cell(here, cx, cz - 1);
                         const px = cx * size - left, pz = cz * size - top;
-                        if (boxes ? own || before : own !== before) context.fillRect(px, pz, 1, size);
-                        if (boxes ? own || above : own !== above) context.fillRect(px, pz, size, 1);
+                        if (boxes ? own || before : own !== before) line(px, pz, 1, size);
+                        if (boxes ? own || above : own !== above) line(px, pz, size, 1);
                     }
                 }
             }
         }
+        if (image) context.putImageData(image, 0, 0);
     },
 });
 let chunkGridLayer = null;
@@ -681,7 +700,7 @@ let tileGridKeys = '';
 
 function applyTileOutlineState() {
     if (!map) return;
-    const mode = shownGridMode();
+    const mode = gridMode;
     if (mode.startsWith('chunk')) {
         tileGridLayer?.remove();
         tileGridLayer = null;
@@ -762,7 +781,6 @@ function createMapInstance() {
         document.documentElement.style.setProperty('--icon-size', `${Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0))}px`);
     };
     map.on('zoomend', showZoom);
-    map.on('zoomend', () => { if (gridMode.startsWith('chunk')) applyTileOutlineState(); }); // it depends on the zoom
     showZoom();
 }
 
