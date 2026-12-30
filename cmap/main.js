@@ -17,6 +17,7 @@ const GRID_LABELS = {
     'grid': 'Grid',
     'chunk-outline': 'Chunks (outline)',
     'chunk-grid': 'Chunks (grid)',
+    'none': 'None',
 };
 const CHUNK_SIZE = 16;
 
@@ -722,6 +723,11 @@ function applyTileOutlineState() {
     }
     chunkGridLayer?.remove();
     chunkGridLayer = null;
+    if (mode === 'none') {
+        tileGridLayer?.remove();
+        tileGridLayer = null;
+        return;
+    }
 
     const root = `${getServerPrefix()}${getCurrentDimension()}/`;
     const keys = [...tileVersions.keys()].filter(key => key.startsWith(root)).sort();
