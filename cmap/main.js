@@ -34,15 +34,15 @@ const CURSOR_LABELS = {
 // How the controls are arranged. Each group is [its classes in styles.css, then the ids of what it holds];
 // "wide" is for computers, tablets and phones held sideways, "phone" for windows up to 600px wide.
 const LAYOUTS = {
-    'bar': {
-        label: 'Status bar',
-        wide: [['g-bar', 'worldBtn', 'dims', 'coords', 'playerPanelToggle', 'menuBtn'], ['g-tr', 'recapBtn']],
-        phone: [['g-sheet', 'sheetGrab', 'coords', 'playerPanelToggle', 'dims', 'worldMenu', 'sheetActions'], ['g-tr', 'recapBtn']],
-    },
     'bare': {
         label: 'No boxes',
         wide: [['shade'], ['g-bare g-bl', 'worldBtn', 'coords', 'dims'], ['g-bare g-br', 'scaleBar'], ['g-bare g-tr', 'recapBtn', 'playerPanelToggle', 'menuBtn']],
         phone: [['shade'], ['g-bare g-top', 'worldBtn', 'playerPanelToggle', 'menuBtn'], ['g-bare g-bl', 'coords', 'dims', 'dimDots'], ['g-tl g-recap', 'recapBtn']],
+    },
+    'bar': {
+        label: 'Status bar',
+        wide: [['g-bar', 'worldBtn', 'dims', 'coords', 'playerPanelToggle', 'menuBtn'], ['g-tr', 'recapBtn']],
+        phone: [['g-sheet', 'sheetGrab', 'coords', 'playerPanelToggle', 'dims', 'worldMenu', 'sheetActions'], ['g-tr', 'recapBtn']],
     },
 };
 
@@ -63,11 +63,11 @@ let map, tileLayer;
 let intervalId = null;
 let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
-let gridMode = localStorage.getItem('gridMode') || (localStorage.getItem('tileOutlinesEnabled') === 'true' ? 'grid' : 'outline');
+let gridMode = localStorage.getItem('gridMode') || (localStorage.getItem('tileOutlinesEnabled') === 'true' ? 'grid' : 'none');
 let mapCursor = localStorage.getItem('mapCursor');
 if (!(mapCursor in CURSOR_LABELS)) mapCursor = 'crosshair';
-document.body.classList.toggle('dark', localStorage.getItem('theme') === 'dark'); // before anything is drawn
-let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
+document.body.classList.toggle('dark', localStorage.getItem('theme') !== 'light'); // before anything is drawn
+let playerVisibility = localStorage.getItem('playerVisibility') || 'none';
 let followedPlayer = localStorage.getItem('followedPlayer') || null; // the selected player
 let cameraFocus = localStorage.getItem('cameraFocus') === 'true'; // the map stays on them
 let centerOnce = false; // jump to them once after selecting
@@ -81,7 +81,7 @@ const resolvedAvatarUrls = new Map();
 let playerPopupOutsideHandler = null;
 
 let layout = localStorage.getItem('layout');
-if (!(layout in LAYOUTS)) layout = 'bar';
+if (!(layout in LAYOUTS)) layout = 'bare';
 const phoneScreen = window.matchMedia('(max-width: 600px)');
 const touchScreen = window.matchMedia('(pointer: coarse)');
 let worlds = []; // [{ name, status }], status: open, locked, unlocked or finished
@@ -261,7 +261,7 @@ const BUILDS_3D = [];
 
 // Red pins on the players' /home spots, named like "Steve's base"
 let homeLayer = null;
-let homesShown = localStorage.getItem('homesShown') !== 'false';
+let homesShown = localStorage.getItem('homesShown') === 'true';
 let focusedHomesOnly = localStorage.getItem('focusedHomesOnly') === 'true'; // only the selected player's
 
 async function updateHomePins() {
@@ -1364,8 +1364,13 @@ function playerRow(name) {
     }
     if (dimension) row.append(blockIcon(dimension));
     row.onclick = () => {
-        if (playerVisibility === 'indicator-only' || playerVisibility === 'none') return;
-        followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
+        if (playerVisibility === 'indicator-only' || playerVisibility === 'none') {
+            // players are hidden, so nobody can be selected: only go to where they are
+            map.setView(playerMarkers[name].marker.getLatLng(), map.getZoom(), { animate: false });
+            chooseDimension(dimension);
+        } else {
+            followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
+        }
         if (isPhone()) closePops(); // the list covers the map there
     };
     return row;
