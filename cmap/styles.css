@@ -536,3 +536,13 @@ img {
 .dark.solid-trails:not(.world-view) canvas.overview-tile { filter: brightness(0) invert(1); }
 .dark .chunk-lines { filter: invert(1); }
 .dark .tile-lines { stroke: #fff; }
+
+/* Screenshot: two buttons on one line of the menu */
+.ctx-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 3px 12px; }
+.ctx-ops { display: flex; gap: 4px; }
+.context-menu .ctx-ops button { width: auto; padding: 3px 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); color: #fff; }
+.context-menu .ctx-ops button:hover { background: rgba(255, 255, 255, 0.2); }
+.capture-overlay { position: fixed; inset: 0; z-index: 3000; overflow: hidden; cursor: crosshair; touch-action: none; }
+.capture-hint { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 6px 12px; background: rgba(30, 30, 30, 0.92); color: #e8e8e8; border-radius: 4px; font-size: 13px; pointer-events: none; }
+.capture-box { position: absolute; outline: 1px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.capture-box span { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; padding: 1px 5px; background: rgba(30, 30, 30, 0.92); color: #fff; border-radius: 3px; font-size: 11px; white-space: nowrap; }

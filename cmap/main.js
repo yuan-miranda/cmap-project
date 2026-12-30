@@ -1461,6 +1461,10 @@ function createMapContextMenu(e) {
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { cycleGridMode(); refreshContextToggles(); };
+    // Safari cannot apply the theme's colors to a picture
+    document.getElementById('screenshotRow').style.display = 'filter' in CanvasRenderingContext2D.prototype ? '' : 'none';
+    document.getElementById('screenshotAreaBtn').onclick = () => { close(); screenshotArea(); };
+    document.getElementById('screenshotScreenBtn').onclick = () => { close(); screenshotScreen(); };
     document.getElementById('cursorBtn').onclick = () => { cycleCursor(); refreshContextToggles(); };
     document.getElementById('themeBtn').onclick = () => { toggleTheme(); refreshContextToggles(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); refreshContextToggles(); };
@@ -1468,6 +1472,169 @@ function createMapContextMenu(e) {
 
     positionFloatingElement(menu, e.clientX ?? 0, e.clientY ?? 0);
     setTimeout(() => document.addEventListener('click', closeContextMenuOutside), 0);
+}
+
+// =====================================================================
+// SCREENSHOT
+// =====================================================================
+
+// The map is painted onto a canvas from the elements on the page, at the screen's own pixels, and saved
+// as a PNG. Only these are painted, so the menu, selectors and buttons are never in the picture.
+const CAPTURED = ['map', 'edgeIndicators', 'playerPopup'];
+const captureImages = new Map(); // address -> a copy of an image from another site that a canvas may save
+
+/** Images from other sites have to be loaded again in a way that lets the picture be saved. */
+function loadCaptureImage(src) {
+    if (!captureImages.has(src)) {
+        const load = (url) => new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = url;
+        });
+        captureImages.set(src, load(src).catch(() => load('images/Player.png')).catch(() => null));
+    }
+    return captureImages.get(src);
+}
+
+/** Paints an element and what is in it, the way the browser shows it. */
+function paintElement(context, el, copies, scale, alpha = 1, outerFilter = '') {
+    const style = getComputedStyle(el);
+    alpha *= parseFloat(style.opacity);
+    if (style.display === 'none' || style.visibility === 'hidden' || alpha === 0) return;
+    const filter = `${style.filter === 'none' ? '' : style.filter} ${outerFilter}`.trim();
+    const rect = el.getBoundingClientRect();
+    // on whole pixels, or tiles next to each other would show a seam
+    const left = Math.round(rect.left * scale), top = Math.round(rect.top * scale);
+    const width = Math.round(rect.right * scale) - left, height = Math.round(rect.bottom * scale) - top;
+    context.globalAlpha = alpha;
+    context.filter = filter || 'none';
+
+    const radius = Math.min(style.borderTopLeftRadius.endsWith('%') ? width / 2 : parseFloat(style.borderTopLeftRadius) * scale, width / 2);
+    const clear = 'rgba(0, 0, 0, 0)';
+    if (style.backgroundColor !== clear && !(el instanceof SVGElement)) {
+        context.fillStyle = style.backgroundColor;
+        context.beginPath();
+        context.roundRect(left, top, width, height, radius);
+        context.fill();
+    }
+    const line = (size, color, offset) => { // offset: from the element's edge to the middle of the line
+        context.lineWidth = size;
+        context.strokeStyle = color;
+        context.beginPath();
+        context.roundRect(left - offset, top - offset, width + 2 * offset, height + 2 * offset, Math.max(0, radius + offset));
+        context.stroke();
+    };
+    const border = parseFloat(style.borderTopWidth) * scale, outline = parseFloat(style.outlineWidth) * scale;
+    if (border && style.borderTopStyle !== 'none') line(border, style.borderTopColor, -border / 2);
+    if (outline && style.outlineStyle !== 'none') line(outline, style.outlineColor, outline / 2);
+
+    if (el instanceof HTMLImageElement || el instanceof HTMLCanvasElement) {
+        const source = copies.get(el) ?? el;
+        const fullWidth = source.naturalWidth ?? source.width, fullHeight = source.naturalHeight ?? source.height;
+        if (!fullWidth || !fullHeight || !width || !height) return;
+        const fit = style.objectFit === 'cover' ? Math.max(width / fullWidth, height / fullHeight) : 0;
+        const sourceWidth = fit ? width / fit : fullWidth, sourceHeight = fit ? height / fit : fullHeight;
+        context.imageSmoothingEnabled = style.imageRendering !== 'pixelated';
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(source, (fullWidth - sourceWidth) / 2, 0, sourceWidth, sourceHeight, left, top, width, height);
+        return;
+    }
+    if (el instanceof SVGPathElement) {
+        const { a, b, c, d, e, f } = el.getScreenCTM();
+        const base = context.getTransform();
+        context.transform(a * scale, b * scale, c * scale, d * scale, e * scale, f * scale);
+        context.globalAlpha = alpha * parseFloat(style.strokeOpacity);
+        context.strokeStyle = style.stroke;
+        context.lineWidth = parseFloat(style.strokeWidth);
+        if (style.stroke !== 'none') context.stroke(new Path2D(el.getAttribute('d')));
+        context.setTransform(base);
+        return;
+    }
+
+    const order = (child) => child.nodeType === Node.ELEMENT_NODE ? parseInt(getComputedStyle(child).zIndex) || 0 : 0;
+    const children = [...el.childNodes].map(child => ({ child, z: order(child) })).sort((one, two) => one.z - two.z);
+    for (const { child } of children) {
+        if (child.nodeType === Node.ELEMENT_NODE) {
+            paintElement(context, child, copies, scale, alpha, filter);
+        } else if (child.nodeType === Node.TEXT_NODE && child.data.trim()) {
+            const range = document.createRange();
+            range.selectNodeContents(child);
+            const box = range.getBoundingClientRect();
+            context.globalAlpha = alpha;
+            context.filter = filter || 'none';
+            context.fillStyle = style.color;
+            context.font = `${style.fontWeight} ${parseFloat(style.fontSize) * scale}px ${style.fontFamily}`;
+            const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = context.measureText(child.data);
+            context.fillText(child.data.trim(), box.left * scale, (box.top + box.height / 2) * scale + (up - down) / 2);
+        }
+    }
+}
+
+/** Saves a part of the screen, given in page pixels, as a PNG. */
+async function saveScreenshot({ left, top, width, height }) {
+    const roots = CAPTURED.map(id => document.getElementById(id));
+    const foreign = roots.flatMap(root => [...root.querySelectorAll('img')])
+        .filter(img => img.src && new URL(img.src).origin !== location.origin);
+    const copies = new Map(await Promise.all(foreign.map(async img => [img, await loadCaptureImage(img.src)])));
+
+    const scale = window.devicePixelRatio || 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const context = canvas.getContext('2d');
+    context.translate(-Math.round(left * scale), -Math.round(top * scale));
+    for (const root of roots) paintElement(context, root, copies, scale);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return;
+    const now = new Date();
+    const time = new Date(now - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `cmap_${getCurrentDimension()}_${time}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+function screenshotScreen() {
+    return saveScreenshot({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight });
+}
+
+/** Lets the user drag a box, then saves what is in it. */
+function screenshotArea() {
+    const overlay = document.getElementById('captureOverlay'), box = document.getElementById('captureBox');
+    let start = null, area = null;
+    const stop = () => {
+        overlay.classList.add('hidden');
+        box.classList.add('hidden');
+        overlay.onpointerdown = overlay.onpointermove = overlay.onpointerup = overlay.onpointercancel = overlay.oncontextmenu = null;
+        document.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') stop(); };
+    overlay.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        overlay.setPointerCapture(e.pointerId);
+        start = { x: e.clientX, y: e.clientY };
+    };
+    overlay.onpointermove = (e) => {
+        if (!start) return;
+        const x = Math.max(0, Math.min(e.clientX, window.innerWidth)), y = Math.max(0, Math.min(e.clientY, window.innerHeight));
+        area = { left: Math.min(start.x, x), top: Math.min(start.y, y), width: Math.abs(x - start.x), height: Math.abs(y - start.y) };
+        box.classList.remove('hidden');
+        for (const side of ['left', 'top', 'width', 'height']) box.style[side] = `${area[side]}px`;
+        const scale = window.devicePixelRatio || 1;
+        document.getElementById('captureSize').textContent = `${Math.round(area.width * scale)} × ${Math.round(area.height * scale)}`;
+    };
+    overlay.onpointerup = () => {
+        stop();
+        if (area && area.width >= 4 && area.height >= 4) saveScreenshot(area);
+    };
+    overlay.onpointercancel = stop;
+    overlay.oncontextmenu = (e) => { e.preventDefault(); stop(); };
+    document.addEventListener('keydown', onKey, true);
+    overlay.classList.remove('hidden');
 }
 
 /** Switches between the players' trails and the top-down world. */

@@ -134,6 +134,16 @@
             <span class="ctx-value">Light</span>
         </button>
         <div class="ctx-divider"></div>
+        <div class="ctx-row" id="screenshotRow">
+            <span class="ctx-label">
+                <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" /><circle cx="12" cy="13" r="3" /></svg>
+                Screenshot
+            </span>
+            <span class="ctx-ops">
+                <button type="button" id="screenshotAreaBtn" title="Drag a box around what to save">Area</button>
+                <button type="button" id="screenshotScreenBtn" title="Save everything on the screen">Screen</button>
+            </span>
+        </div>
         <button type="button" id="downloadDbBtn">
             <span class="ctx-label">
                 <svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
@@ -218,6 +228,12 @@
     </div>
 
     <div id="edgeIndicators"></div>
+
+    <!-- shown while choosing the area of a screenshot -->
+    <div class="capture-overlay hidden" id="captureOverlay">
+        <div class="capture-hint">Drag to select. Esc to cancel.</div>
+        <div class="capture-box hidden" id="captureBox"><span id="captureSize"></span></div>
+    </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="main.js"></script>
