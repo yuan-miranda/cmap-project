@@ -31,6 +31,38 @@ const CURSOR_LABELS = {
     'cell': 'Plus',
 };
 
+// How the controls are arranged. Each group is [its classes in styles.css, then the ids of what it holds];
+// "wide" is for computers, tablets and phones held sideways, "phone" for windows up to 600px wide.
+const CORNER = ['g-tr', 'recapBtn', 'playerPanelToggle', 'menuBtn'];
+const RECAP = ['g-tl g-recap', 'recapBtn'];
+const LAYOUTS = {
+    'card': {
+        label: 'World card',
+        wide: [['panel g-tl g-card', 'worldBtn', 'dims'], ['panel g-bl g-coords', 'coords'], ['panel g-br', 'zoomBtns'], CORNER],
+        phone: [['panel g-top', 'worldBtn', 'playerPanelToggle'], ['g-chips', 'dims'], RECAP, ['panel g-bl g-coords', 'coords'], ['g-br', 'menuBtn']],
+    },
+    'dock': {
+        label: 'Center dock',
+        wide: [['panel g-dock', 'worldBtn', 'dims', 'coords'], CORNER],
+        phone: [['panel g-dock', 'worldBtn', 'dims', 'playerPanelToggle'], ['g-label', 'coords'], ['g-tr', 'recapBtn', 'menuBtn']],
+    },
+    'bar': {
+        label: 'Status bar',
+        wide: [['g-bar', 'worldBtn', 'dims', 'coords', 'playerPanelToggle', 'menuBtn'], ['g-tr', 'recapBtn']],
+        phone: [['g-sheet', 'sheetGrab', 'coords', 'playerPanelToggle', 'dims', 'worldMenu', 'sheetActions'], ['g-tr', 'recapBtn']],
+    },
+    'rail': {
+        label: 'Side rail',
+        wide: [['g-rail', 'worldBtn', 'dims', 'playerPanelToggle', 'menuBtn'], ['panel g-bl g-coords', 'coords'], ['g-tr', 'recapBtn']],
+        phone: [['g-tabs', 'dims', 'worldBtn', 'playerPanelToggle'], ['panel g-tl g-coords', 'coords'], ['g-tr', 'recapBtn', 'menuBtn']],
+    },
+    'bare': {
+        label: 'No boxes',
+        wide: [['shade'], ['g-bare g-bl', 'worldBtn', 'coords', 'dims'], ['g-bare g-br', 'scaleBar'], ['g-bare g-tr', 'recapBtn', 'playerPanelToggle', 'menuBtn']],
+        phone: [['shade'], ['g-bare g-top', 'worldBtn', 'playerPanelToggle', 'menuBtn'], ['g-bare g-bl', 'coords', 'dims', 'dimDots'], ['g-tl g-recap', 'recapBtn']],
+    },
+};
+
 const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
 const PLAYER_VISIBILITY_LABELS = {
     'all': 'All',
@@ -65,6 +97,13 @@ const resolvedAvatarUrls = new Map();
 
 let playerPopupOutsideHandler = null;
 
+let layout = localStorage.getItem('layout');
+if (!(layout in LAYOUTS)) layout = 'card';
+const phoneScreen = window.matchMedia('(max-width: 600px)');
+const touchScreen = window.matchMedia('(pointer: coarse)');
+let worlds = []; // [{ name, status }], status: open, locked, unlocked or finished
+let edgeInset = { left: 0, bottom: 0 }; // what a bar along the edge covers
+
 // =====================================================================
 // UTILITIES
 // =====================================================================
@@ -86,22 +125,28 @@ function getServerPrefix() {
     return server === 'default' ? '' : `${server}/`;
 }
 
-async function initServerSelector() {
-    let servers = ['default'];
+/** Reads which worlds there are, and whether they are locked. */
+async function loadWorlds() {
     try {
-        const res = await fetch('/api/servers');
-        if (res.ok) servers = await res.json();
+        const res = await fetch('/api/servers?status=true');
+        // an older app.py answers with only the names
+        if (res.ok) worlds = (await res.json()).map(w => typeof w === 'string' ? { name: w, status: 'open' } : w);
     } catch { }
-    if (!servers.includes(getCurrentServer())) localStorage.removeItem('serverName');
+    if (!worlds.length) worlds = [{ name: 'default', status: 'open' }];
+}
+
+function worldLabel(name) {
+    return ARCHIVE_LABELS[name] ?? name;
+}
+
+async function initServerSelector() {
+    await loadWorlds();
+    if (!worlds.some(w => w.name === getCurrentServer())) localStorage.removeItem('serverName');
 
     const select = document.getElementById('serverName');
-    select.replaceChildren(...servers.map(name => new Option(ARCHIVE_LABELS[name] ?? name, name)));
+    select.replaceChildren(...worlds.map(({ name }) => new Option(worldLabel(name), name)));
     select.value = getCurrentServer();
-    select.hidden = servers.length < 2;
-    const showRecapButton = () => { document.getElementById('recapBtn').hidden = select.value !== 'stier-v1'; };
-    showRecapButton();
     select.addEventListener('change', () => {
-        showRecapButton();
         localStorage.setItem('serverName', select.value);
         document.getElementById('dimensionType').dispatchEvent(new Event('change')); // rebuilds the map
     });
@@ -217,7 +262,7 @@ function makePlayerIcon(playerName, { online = true, followed = false } = {}) {
     if (!playerIconCache.has(key)) {
         playerIconCache.set(key, makeLeafletIcon(
             getPlayerAvatarUrl(playerName),
-            `${online ? '' : ' player-offline'}${followed ? ' player-followed' : ''}`
+            `${online ? ' player-online' : ' player-offline'}${followed ? ' player-followed' : ''}`
         ));
     }
     return playerIconCache.get(key);
@@ -293,11 +338,14 @@ function pinToBuild({ id, name, x, z }) {
 }
 
 function homeIcon() {
-    return L.divIcon({ className: 'map-icon pin-3d home-pin', html: '<span></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
+    return L.divIcon({
+        className: 'map-icon pin-3d home-pin', iconSize: [16, 16], iconAnchor: [8, 8],
+        html: '<span><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" /></svg></span>',
+    });
 }
 
 function openDeleteHomeDialog(home, label) {
-    document.getElementById('contextMenu').classList.add('hidden');
+    closeContextMenu();
     openPinDialog({
         title: `Delete ${label}? It is removed from the game.`, button: 'Delete', askName: false, busy: 'Deleting...',
         failed: 'Could not delete the home',
@@ -871,7 +919,9 @@ function createMapInstance() {
         attributionControl: false,
     }).setView([savedLat, savedLng], savedZoom);
 
-    map.on('mousemove', ({ latlng }) => setCoordinateDisplayFromLatLng(latlng));
+    map.on('mousemove', ({ latlng }) => { if (!touchScreen.matches) setCoordinateDisplayFromLatLng(latlng); });
+    // no mouse: the coordinates are those of the crosshair in the middle
+    map.on('move', () => { if (touchScreen.matches && !syncCoordinateDisplayToFollowed()) setCoordinateDisplayFromLatLng(map.getCenter()); });
     map.on('moveend zoomend', () => {
         const c = map.getCenter();
         localStorage.setItem('mapLat', c.lat);
@@ -887,13 +937,30 @@ function createMapInstance() {
         document.getElementById('zoomDisplay').textContent = (Math.round(map.getZoom() * 10) / 10 || 0).toFixed(1); // || 0: no "-0.0"
         document.body.classList.toggle('zoomed-out', map.getZoom() < 0);
         // Map icons are 16px, and 2px smaller for each level below 0 down to 4px, so they don't hide the trails
-        document.documentElement.style.setProperty('--icon-size', `${Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0))}px`);
+        // Players online are half as large again. All of them grow with the controls on large screens.
+        const icon = Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0)) * remSize() / 16;
+        document.documentElement.style.setProperty('--icon-size', `${icon}px`);
+        document.documentElement.style.setProperty('--head-size', `${icon * 1.5}px`);
+        document.body.classList.toggle('tiny-heads', map.getZoom() < -4);
+        showScaleBar();
     };
-    map.on('zoom zoomend', showZoom);
+    map.on('zoom zoomend resize', showZoom);
+    map.on('zoomend', groupHeads);
     map.on('zoomend', () => chunkGridLayer?.redrawLines());
     map.getContainer().addEventListener('wheel', zoomWithWheel, { passive: false });
     map.on('mousedown unload', endWheelZoom);
     showZoom();
+}
+
+/** A round number of blocks, and a line that long. Only the "No boxes" layout shows it. */
+function showScaleBar() {
+    const pixels = 2 ** map.getZoom(); // per block
+    const most = 6 * remSize() / pixels;
+    const step = 10 ** Math.floor(Math.log10(most));
+    const blocks = Math.max(1, [5, 2, 1].find(n => n * step <= most) * step);
+    const bar = document.getElementById('scaleBar');
+    bar.querySelector('span').textContent = `${blocks.toLocaleString('en')} block${blocks === 1 ? '' : 's'}`;
+    bar.querySelector('i').style.width = `${blocks * pixels}px`;
 }
 
 function setCoordinateDisplay(mc_x, mc_z) {
@@ -967,6 +1034,7 @@ function applyPlayerVisibility() {
         if (!shouldShowIndicator(name)) edgeIndicatorEls[name]?.classList.add('hidden');
     }
     updateAllEdgeIndicators();
+    groupHeads();
 }
 
 function cyclePlayerVisibility() {
@@ -1012,6 +1080,7 @@ function focusPlayer(name, { jump = true } = {}) {
     if (previous !== name) updateHomePins();
     if (previous && previous !== name) refreshPlayerMarkerAppearance(previous);
     refreshPlayerMarkerAppearance(name);
+    groupHeads();
     syncCoordinateDisplayToFollowed();
     if (playerVisibility === 'followed-only') applyPlayerVisibility();
     updatePlayerPanel();
@@ -1034,8 +1103,8 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     localStorage.removeItem('followedPlayer');
     updateHomePins();
     refreshPlayerMarkerAppearance(name);
+    groupHeads();
     if (map) setCoordinateDisplayFromLatLng(map.getCenter());
-    updatePlayerPanelToggleIcon();
     updatePlayerPanel();
     if (reapplyVisibility && playerVisibility === 'followed-only') applyPlayerVisibility();
     if (!popupPlayer) closePlayerPopup(); // drops the small inventory
@@ -1051,6 +1120,60 @@ function refreshPlayerMarkerAppearance(name) {
     const icon = makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name });
     if (entry.marker.options.icon !== icon) entry.marker.setIcon(icon); // setIcon rebuilds the element
     applyMarkerTitle(entry.marker, name);
+    if (entry.online && !entry.marker.getTooltip()) {
+        const text = document.createElement('span'); // as text, so a name is never read as HTML
+        text.textContent = name;
+        entry.marker.bindTooltip(text, { permanent: true, direction: 'bottom', className: 'head-name', offset: [0, 0], opacity: 1 });
+    } else if (!entry.online && entry.marker.getTooltip()) {
+        entry.marker.unbindTooltip();
+    }
+}
+
+let headGroups = null; // the badges of players standing close together
+let headGroupsKey = '';
+
+/** Replaces the heads that would cover each other by one badge. Zoomed in far, everyone is shown. */
+function groupHeads() {
+    if (!map) return;
+    const zoom = map.getZoom(), near = 20 * remSize() / 16;
+    const groups = [];
+    if (zoom < 3) {
+        for (const [name, { marker, online }] of Object.entries(playerMarkers)) {
+            if (!online || name === followedPlayer || !map.hasLayer(marker)) continue;
+            const at = map.project(marker.getLatLng(), zoom);
+            const group = groups.find(g => g.at.distanceTo(at) < near);
+            if (group) group.names.push(name);
+            else groups.push({ at, names: [name] });
+        }
+    }
+    const shown = groups.filter(g => g.names.length > 1);
+    const grouped = new Set(shown.flatMap(g => g.names));
+    for (const [name, { marker }] of Object.entries(playerMarkers)) {
+        marker._icon?.classList.toggle('grouped', grouped.has(name));
+        marker.getTooltip()?.getElement()?.classList.toggle('grouped', grouped.has(name));
+    }
+
+    const key = JSON.stringify([zoom, shown]);
+    if (headGroups && map.hasLayer(headGroups) && key === headGroupsKey) return;
+    headGroupsKey = key;
+    headGroups?.remove();
+    headGroups = L.layerGroup().addTo(map);
+    for (const { names } of shown) {
+        const badge = document.createElement('div');
+        badge.append(...names.slice(0, 3).map(headImage), String(names.length));
+        const bounds = L.latLngBounds(names.map(name => playerMarkers[name].marker.getLatLng()));
+        L.marker(bounds.getCenter(), { icon: L.divIcon({ className: 'head-group', html: badge }), title: names.join(', ') })
+            .on('click', () => map.setView(bounds.getCenter(), Math.min(3, Math.max(zoom + 1, map.getBoundsZoom(bounds.pad(0.5))))))
+            .addTo(headGroups);
+    }
+}
+
+function headImage(name) {
+    const img = document.createElement('img');
+    img.src = getPlayerAvatarUrl(name);
+    img.alt = name;
+    img.loading = 'lazy';
+    return img;
 }
 
 function setMarkerOnline(name, online) {
@@ -1126,6 +1249,7 @@ async function updatePlayerMarkers() {
         updateOrAddPlayerMarker(player_name, dimension, x + 0.5 + CENTER.x, CENTER.y - z - 0.5, x, z, online, last_seen); // +0.5: middle of the block
     }
     syncFollowedPlayerView(true);
+    groupHeads();
     updatePlayerPanel();
     updateAllEdgeIndicators();
     showFollowedCard();
@@ -1173,9 +1297,10 @@ function updateEdgeIndicator(name) {
     el.classList.remove('hidden');
     el.classList.toggle('offline', !entry.online);
 
-    const cx = W / 2, cy = H / 2;
+    // on the edge of what is left beside a bar or rail
+    const cx = (W + edgeInset.left) / 2, cy = (H - edgeInset.bottom) / 2;
     const dx = pt.x - cx, dy = pt.y - cy;
-    const halfW = cx - EDGE_MARGIN / 2, halfH = cy - EDGE_MARGIN;
+    const halfW = (W - edgeInset.left) / 2 - EDGE_MARGIN / 2, halfH = cy - EDGE_MARGIN;
     const absDx = Math.abs(dx), absDy = Math.abs(dy);
     let ex, ey;
     if (absDx < 0.001 && absDy < 0.001) {
@@ -1199,54 +1324,367 @@ function updateAllEdgeIndicators() {
 // PLAYER PANEL
 // =====================================================================
 
-function updatePlayerPanelToggleIcon() {
-    const img = document.getElementById('playerPanelToggle').querySelector('img');
-    img.src = followedPlayer ? getPlayerAvatarUrl(followedPlayer) : 'images/Player.png';
-    img.alt = followedPlayer ?? 'Players';
+let shownHeads = '';
+let shownRows = '';
+
+/** The button: the selected player's head first, then others who are online, and how many there are. */
+function updatePlayerToggle(online, total) {
+    document.getElementById('playersOnline').textContent = online.length;
+    document.getElementById('playersAll').textContent = total;
+    const heads = [...new Set([followedPlayer, ...online].filter(name => playerMarkers[name]))].slice(0, 3);
+    if (heads.join() === shownHeads) return;
+    shownHeads = heads.join();
+    const box = document.getElementById('playerHeads');
+    if (heads.length) { box.replaceChildren(...heads.map(headImage)); return; }
+    const nobody = new Image();
+    nobody.src = 'images/Player.png';
+    nobody.alt = '';
+    box.replaceChildren(nobody);
+}
+
+function timeAgo(last_seen) {
+    const minutes = Math.floor((Date.now() / 1000 - last_seen) / 60);
+    if (!last_seen || !Number.isFinite(minutes)) return '';
+    if (minutes < 60) return `${Math.max(1, minutes)} min ago`;
+    if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h ago`;
+    const days = Math.floor(minutes / 60 / 24);
+    return days === 1 ? 'Yesterday' : `${days} days ago`;
+}
+
+function blockIcon(dimension) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `block ${dimension}`);
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', dimensionLabel(dimension));
+    svg.innerHTML = '<use href="#blockShape" />';
+    return svg;
+}
+
+function playerRow(name) {
+    const { online, mc_x, mc_z, dimension, last_seen } = playerMarkers[name];
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `player-row${online ? '' : ' offline'}${name === followedPlayer ? ' followed' : ''}`;
+    const text = document.createElement('span'), title = document.createElement('b'), place = document.createElement('small');
+    title.textContent = name;
+    place.textContent = `${mc_x}, ${mc_z}`;
+    text.append(title, place);
+    row.append(headImage(name), text);
+    if (name === followedPlayer) {
+        const tag = document.createElement('em');
+        tag.textContent = cameraFocus ? 'Following' : 'Selected';
+        row.append(tag);
+    } else if (!online) {
+        const seen = document.createElement('small');
+        seen.textContent = timeAgo(last_seen);
+        row.append(seen);
+    }
+    if (dimension) row.append(blockIcon(dimension));
+    row.onclick = () => {
+        if (playerVisibility === 'indicator-only' || playerVisibility === 'none') return;
+        followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
+        if (isPhone()) closePops(); // the list covers the map there
+    };
+    return row;
 }
 
 function updatePlayerPanel() {
+    const names = Object.keys(playerMarkers).sort((a, b) => a.localeCompare(b));
+    const online = names.filter(name => playerMarkers[name].online);
+    updatePlayerToggle(online, names.length);
+    if (document.getElementById('playerPanelDropdown').classList.contains('hidden')) return; // filled when it opens
+
+    const search = document.getElementById('playerSearch').value.trim().toLowerCase();
+    const matches = names.filter(name => name.toLowerCase().includes(search));
     const list = document.getElementById('playerPanelList');
-    const countEl = document.getElementById('playerPanelCount');
-    const names = Object.keys(playerMarkers);
-    const online = names.filter(n => playerMarkers[n].online).length;
-    countEl.textContent = `${online}/${names.length}`;
-    updatePlayerPanelToggleIcon();
-
-    if (!names.length) {
-        list.innerHTML = '<div class="player-panel-empty">No players loaded</div>';
-        return;
+    // drawn again only when something in it changed
+    const key = JSON.stringify([matches.map(name => { const p = playerMarkers[name]; return [name, p.online, p.mc_x, p.mc_z, p.dimension, p.last_seen]; }), followedPlayer, cameraFocus, lockedServer]);
+    if (list.childElementCount && key === shownRows) return;
+    shownRows = key;
+    const rows = [];
+    for (const [title, isOnline] of [['Online', true], ['Offline', false]]) {
+        const part = matches.filter(name => playerMarkers[name].online === isOnline);
+        if (!part.length) continue;
+        if (isOnline) part.sort((a, b) => (b === followedPlayer) - (a === followedPlayer)); // the selected one first
+        else part.sort((a, b) => (b === followedPlayer) - (a === followedPlayer) || (playerMarkers[b].last_seen ?? 0) - (playerMarkers[a].last_seen ?? 0));
+        const heading = document.createElement('div');
+        heading.className = 'player-section';
+        heading.append(...[title, part.length].map(text => Object.assign(document.createElement('span'), { textContent: text })));
+        rows.push(heading, ...part.map(playerRow));
     }
-
-    names.sort((a, b) =>
-        (playerMarkers[a].online ? 0 : 1) - (playerMarkers[b].online ? 0 : 1) || a.localeCompare(b)
-    );
-
-    const currentDim = getCurrentDimension();
-    list.innerHTML = names.map(name => {
-        const entry = playerMarkers[name];
-        const isFollowed = followedPlayer === name;
-        const diffDim = entry.dimension && entry.dimension !== currentDim;
-        return `<div class="player-panel-item${isFollowed ? ' followed' : ''}${!entry.online ? ' offline' : ''}" data-name="${name}">
-            <img class="player-panel-avatar${entry.online ? '' : ' player-offline'}${isFollowed ? ' player-followed' : ''}"
-                src="${getPlayerAvatarUrl(name)}" alt="${name}">
-            <span class="player-panel-name">${name}</span>
-            ${isFollowed ? '<span class="player-panel-following">Selected</span>' : ''}
-            ${diffDim ? `<span class="player-panel-dim">${entry.dimension.replace('the_', '')}</span>` : ''}
-        </div>`;
-    }).join('');
-
-    list.querySelectorAll('.player-panel-item').forEach(el => {
-        el.addEventListener('click', () => {
-            const name = el.dataset.name;
-            if (playerVisibility === 'indicator-only' || playerVisibility === 'none') return;
-            followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
-        });
-    });
+    if (!rows.length) {
+        const empty = document.createElement('div');
+        empty.className = 'player-empty';
+        empty.textContent = lockedServer ? 'This world is locked' : names.length ? 'No player with that name' : 'No players yet';
+        rows.push(empty);
+    }
+    const scrolled = list.scrollTop;
+    list.replaceChildren(...rows);
+    list.scrollTop = scrolled;
 }
 
-function togglePlayerPanel() {
-    document.getElementById('playerPanelDropdown').classList.toggle('hidden');
+// =====================================================================
+// LAYOUT
+// =====================================================================
+
+function remSize() {
+    return parseFloat(getComputedStyle(document.documentElement).fontSize);
+}
+
+function isPhone() {
+    return phoneScreen.matches;
+}
+
+function dimensionLabel(dimension) {
+    return document.querySelector(`#dimensionType option[value="${dimension}"]`)?.textContent ?? dimension;
+}
+
+/** Groups the controls the way the chosen layout wants them on this size of screen. */
+function applyLayout() {
+    closePops();
+    const { body } = document;
+    body.dataset.layout = layout;
+    body.classList.toggle('phone', isPhone());
+    body.classList.toggle('touch', touchScreen.matches);
+
+    const hud = document.getElementById('hud'), parts = document.getElementById('parts');
+    const worldMenu = document.getElementById('worldMenu');
+    for (const group of [...hud.children]) parts.append(...group.children); // back where they came from
+    body.append(worldMenu);
+    hud.replaceChildren(...LAYOUTS[layout][isPhone() ? 'phone' : 'wide'].map(([classes, ...ids]) => {
+        const group = document.createElement('div');
+        group.className = `g ${classes}`;
+        group.append(...ids.map(id => document.getElementById(id)));
+        return group;
+    }));
+    // the status bar's panel on a phone holds the list of worlds itself
+    const inline = hud.contains(worldMenu);
+    worldMenu.classList.toggle('inline', inline);
+    worldMenu.classList.toggle('hidden', !inline);
+    worldMenu.removeAttribute('style');
+
+    const side = hud.querySelector('.g-rail'), bottom = hud.querySelector('.g-bar, .g-tabs, .g-sheet');
+    edgeInset = { left: side?.offsetWidth ?? 0, bottom: bottom?.offsetHeight ?? 0 };
+    showSelection();
+    if (map) { updateAllEdgeIndicators(); placePlayerCard(); }
+}
+
+function cycleLayout() {
+    layout = nextOption(Object.keys(LAYOUTS), layout);
+    localStorage.setItem('layout', layout);
+    applyLayout();
+}
+
+const WORLD_STATUS = {
+    open: { text: 'Open to everyone', icon: '<circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />' },
+    locked: { text: 'Needs a password', icon: '<rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />' },
+    unlocked: { text: 'Unlocked in this browser', icon: '<rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" />' },
+    finished: { text: 'Finished map', icon: '<path d="M5 22V4" /><path d="M5 4h13l-3 4.5L18 13H5" />' },
+};
+
+function lineIcon(shapes) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ctx-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = shapes;
+    return svg;
+}
+
+/** Shows the chosen world and dimension on the controls. */
+function showSelection() {
+    const server = getCurrentServer(), dimension = getCurrentDimension();
+    const statusOf = ({ status }) => WORLD_STATUS[status] ?? WORLD_STATUS.open;
+    const current = worlds.find(w => w.name === server) ?? { name: server, status: 'open' };
+
+    document.querySelectorAll('.world-name').forEach(el => { el.textContent = worldLabel(server); });
+    document.getElementById('worldBtn').title = `World: ${worldLabel(server)}`;
+    document.querySelector('.world-icon').replaceChildren(lineIcon(statusOf(current).icon));
+    document.getElementById('worldList').replaceChildren(...worlds.map(world => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'world-row';
+        row.setAttribute('aria-current', String(world.name === server));
+        const text = document.createElement('span'), title = document.createElement('b'), note = document.createElement('small');
+        title.textContent = worldLabel(world.name);
+        note.textContent = statusOf(world).text;
+        text.append(title, note);
+        row.append(lineIcon(statusOf(world).icon), text);
+        if (world.name === server) row.append(lineIcon('<path d="M20 6 9 17l-5-5" />'));
+        row.onclick = () => {
+            closePops();
+            if (world.name === getCurrentServer()) return;
+            const select = document.getElementById('serverName');
+            select.value = world.name;
+            select.dispatchEvent(new Event('change'));
+        };
+        return row;
+    }));
+    document.getElementById('recapBtn').hidden = server !== 'stier-v1';
+
+    const buttons = [...document.querySelectorAll('#dims button')];
+    buttons.forEach((button, i) => {
+        const chosen = button.dataset.dimension === dimension;
+        button.setAttribute('aria-pressed', String(chosen));
+        button.title = dimensionLabel(button.dataset.dimension);
+        document.getElementById('dimDots').children[i].classList.toggle('on', chosen);
+    });
+    document.querySelector('.sub-dimension').textContent = dimensionLabel(dimension);
+    document.querySelector('.sub-world .block').setAttribute('class', `block ${dimension}`);
+    scrollToDimension();
+}
+
+// ---- "No boxes" on a phone: the dimensions are a strip of large names to swipe
+
+function dimensionStrip() {
+    const dims = document.getElementById('dims');
+    return layout === 'bare' && isPhone() && dims.offsetWidth ? dims : null;
+}
+
+function scrollToDimension() {
+    const strip = dimensionStrip();
+    if (!strip) return;
+    const button = strip.querySelector('[aria-pressed="true"]');
+    strip.scrollTo({ left: button.offsetLeft - strip.firstElementChild.offsetLeft, behavior: 'instant' });
+}
+
+function pickSwipedDimension() {
+    const strip = dimensionStrip();
+    if (!strip) return;
+    const start = strip.firstElementChild.offsetLeft;
+    const nearest = [...strip.children].reduce((a, b) =>
+        Math.abs(b.offsetLeft - start - strip.scrollLeft) < Math.abs(a.offsetLeft - start - strip.scrollLeft) ? b : a);
+    chooseDimension(nearest.dataset.dimension);
+}
+
+function chooseDimension(dimension) {
+    if (dimension === getCurrentDimension()) return;
+    const select = document.getElementById('dimensionType');
+    select.value = dimension;
+    select.dispatchEvent(new Event('change'));
+}
+
+// ---- panels that open from a button
+
+const POPS = { worldMenu: 'worldBtn', playerPanelDropdown: 'playerPanelToggle' };
+
+function closePops() {
+    for (const [id, button] of Object.entries(POPS)) {
+        const pop = document.getElementById(id);
+        if (!pop.classList.contains('inline')) pop.classList.add('hidden');
+        document.getElementById(button).setAttribute('aria-expanded', 'false');
+    }
+    document.querySelector('.g-sheet')?.classList.remove('open');
+}
+
+function togglePop(id) {
+    const pop = document.getElementById(id), button = document.getElementById(POPS[id]);
+    const open = pop.classList.contains('hidden');
+    closeContextMenu();
+    closeBuildPreview();
+    if (popupPlayer) closePlayerPopup();
+    closePops();
+    if (!open) return;
+    pop.classList.remove('hidden');
+    button.setAttribute('aria-expanded', 'true');
+    if (id === 'playerPanelDropdown') {
+        document.getElementById('playerSearch').value = '';
+        updatePlayerPanel();
+        document.getElementById('playerPanelList').scrollTop = 0;
+    }
+    placePop(pop, button);
+}
+
+/** Puts a panel beside its button, on the side with more room. On phones styles.css places it. */
+function placePop(pop, button) {
+    pop.removeAttribute('style');
+    if (isPhone()) return;
+    const gap = 8, group = button.closest('.g');
+    const from = button.getBoundingClientRect(), box = group.getBoundingClientRect();
+    const set = (styles) => { for (const [name, value] of Object.entries(styles)) pop.style[name] = `${Math.round(value)}px`; };
+    if (group.classList.contains('g-rail')) {
+        set({ left: box.right + gap, maxHeight: innerHeight - 2 * gap });
+        const top = Math.min(from.top, innerHeight - pop.offsetHeight - gap);
+        set({ top: Math.max(gap, top) });
+        return;
+    }
+    const panel = group.classList.contains('panel') || group.classList.contains('g-bar') ? box : from; // clear of the whole panel
+    const below = panel.top + panel.bottom < innerHeight;
+    if (below) set({ top: panel.bottom + gap, maxHeight: Math.min(innerHeight - panel.bottom - 2 * gap, 36 * remSize()) });
+    else set({ bottom: innerHeight - panel.top + gap, maxHeight: Math.min(panel.top - 2 * gap, 36 * remSize()) });
+    const left = from.left + from.right > innerWidth ? from.right - pop.offsetWidth : Math.min(from.left, panel === box ? box.left + gap : from.left);
+    set({ left: Math.max(gap, Math.min(left, innerWidth - pop.offsetWidth - gap)) });
+}
+
+/** The handle of a panel on a phone: a tap, or a swipe up or down. */
+function onHandle(handle, { tap, up, down }) {
+    let startY = 0, swiped = false;
+    handle.addEventListener('pointerdown', (e) => { startY = e.clientY; swiped = false; handle.setPointerCapture(e.pointerId); });
+    handle.addEventListener('pointerup', (e) => {
+        const moved = e.clientY - startY;
+        if (Math.abs(moved) <= 20) return; // a tap, which arrives as a click
+        swiped = true;
+        // after that click, or it would land on what is under a panel that just closed
+        setTimeout(() => (moved < 0 ? up : down)?.(), 0);
+    });
+    handle.addEventListener('click', (e) => { e.stopPropagation(); if (!swiped) tap(); swiped = false; });
+}
+
+function initControls() {
+    applyLayout();
+    const byId = (id) => document.getElementById(id);
+    for (const [id, button] of Object.entries(POPS)) {
+        byId(button).addEventListener('click', (e) => { e.stopPropagation(); togglePop(id); });
+        onHandle(byId(id).querySelector('.grab'), { tap: closePops, down: closePops });
+    }
+    onHandle(byId('contextMenu').querySelector('.grab'), { tap: closeContextMenu, down: closeContextMenu });
+    onHandle(byId('playerPopup').querySelector('.grab'), { tap: closePlayerPopup, down: closePlayerPopup });
+    const openSheet = (open) => {
+        if (open) { closeContextMenu(); closePlayerPopup(); }
+        byId('hud').querySelector('.g-sheet')?.classList.toggle('open', open);
+    };
+    const sheetIsOpen = () => !!byId('hud').querySelector('.g-sheet.open');
+    onHandle(byId('sheetGrab'), { tap: () => openSheet(!sheetIsOpen()), up: () => openSheet(true), down: () => openSheet(false) });
+    byId('coords').addEventListener('click', (e) => {
+        if (!e.target.closest('.g-sheet')) return;
+        e.stopPropagation();
+        openSheet(!sheetIsOpen());
+    });
+
+    byId('dims').addEventListener('click', (e) => {
+        const button = e.target.closest('button');
+        if (button) chooseDimension(button.dataset.dimension);
+    });
+    let settled = null;
+    byId('dims').addEventListener('scroll', () => { clearTimeout(settled); settled = setTimeout(pickSwipedDimension, 160); });
+
+    byId('playerSearch').addEventListener('input', updatePlayerPanel);
+    byId('worldMenu').addEventListener('click', (e) => { if (e.target === byId('worldMenu')) closePops(); }); // beside the names
+    byId('zoomInBtn').onclick = () => map.zoomIn(1);
+    byId('zoomOutBtn').onclick = () => map.zoomOut(1);
+    byId('sheetGridBtn').onclick = cycleGridMode;
+    byId('sheetShotBtn').onclick = () => { closePops(); screenshotScreen(); };
+    byId('menuBtn').onclick = byId('sheetMoreBtn').onclick = () => { closePops(); openMenuFromButton(); };
+    byId('otherWorldsBtn').onclick = (e) => {
+        e.stopPropagation();
+        if (byId('worldMenu').classList.contains('inline')) openSheet(true);
+        else if (byId('worldMenu').classList.contains('hidden')) togglePop('worldMenu');
+    };
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.pop, .g-sheet')) closePops();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        closePops();
+        closeContextMenu();
+        closePlayerPopup();
+    });
+    phoneScreen.addEventListener('change', applyLayout);
+    touchScreen.addEventListener('change', applyLayout);
+    let width = window.innerWidth; // the height alone changes when a phone's keyboard opens
+    window.addEventListener('resize', () => { if (window.innerWidth !== width) { width = window.innerWidth; closePops(); } });
 }
 
 // =====================================================================
@@ -1269,14 +1707,15 @@ function placePlayerCard(zoomTo) {
 
     popup.classList.toggle('zooming', !!zoomTo);
     const mini = popup.classList.contains('mini');
-    // phones keep the full card in the middle of the screen
-    if (!mini && window.matchMedia('(max-width: 600px)').matches) {
+    // on phones the full card comes up from the bottom
+    if (!mini && isPhone()) {
         popup.style.transform = '';
         return;
     }
 
     const zoom = zoomTo ? zoomTo.zoom : map.getZoom();
-    const scale = Math.max(0.55, Math.min(1 + zoom * 0.15, 1.3));
+    // the small inventory shrinks with the map; the full card stays large enough to read
+    const scale = mini ? Math.max(0.55, Math.min(1 + zoom * 0.15, 1.3)) : 1;
     const at = entry.marker.getLatLng();
     const size = map.getSize();
     const pt = zoomTo
@@ -1364,20 +1803,35 @@ async function showPopupInventory(name) {
     } catch { return; }
     if (popup.dataset.player !== name || popup.classList.contains('hidden')) return; // closed or replaced meanwhile
 
-    // the three inventory rows, then the hotbar
     const heading = (text, items) => {
         const node = document.createElement('div');
         node.className = 'inv-label';
-        node.textContent = `${text} (${items.filter(Boolean).length})`;
+        node.append(`${text} (${items.filter(Boolean).length})`);
         return node;
     };
-    bag.replaceChildren();
-    ender.replaceChildren();
-    bag.append(heading('Inventory', snapshot.inventory), inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
-    // armour and offhand sit under the ender chest, level with the hotbar
-    ender.append(heading('Ender chest', snapshot.ender), inventoryGrid(snapshot.ender), inventoryGrid(snapshot.worn));
+    // armour and offhand beside the title, the three inventory rows, then the hotbar
+    const title = heading('Inventory', snapshot.inventory);
+    title.append(inventoryGrid(snapshot.worn));
+    bag.replaceChildren(title, inventoryGrid(snapshot.inventory.slice(9)), inventoryGrid(snapshot.inventory.slice(0, 9)));
+    ender.replaceChildren(inventoryGrid(snapshot.ender));
+    document.querySelector('#enderBtn span').textContent = `Ender chest (${snapshot.ender.filter(Boolean).length})`;
+    showCardStats(snapshot.stats ?? {});
     popup.classList.add('with-items');
     placePlayerCard();
+}
+
+function showCardStats({ play_ticks, deaths, mob_kills, level }) {
+    const hours = play_ticks / 72000; // 20 ticks a second
+    const stats = [
+        ['Played', play_ticks === undefined ? undefined : hours < 1 ? `${Math.floor(hours * 60)} min` : `${Math.floor(hours).toLocaleString('en')} h`],
+        ['Deaths', deaths], ['Mobs', mob_kills], ['Level', level],
+    ].filter(([, value]) => value !== undefined);
+    document.getElementById('playerPopupStats').replaceChildren(...stats.map(([label, value]) => {
+        const box = document.createElement('span'), number = document.createElement('b');
+        number.textContent = value.toLocaleString('en');
+        box.append(number, label);
+        return box;
+    }));
 }
 
 function openPlayerPopup(name) {
@@ -1400,13 +1854,34 @@ function openPlayerPopup(name) {
         nameEl.textContent = 'Copied!';
         setTimeout(() => { if (nameEl.textContent === 'Copied!') nameEl.textContent = name; }, 900);
     };
-    document.getElementById('playerPopupCoords').textContent = `x: ${entry.mc_x}  z: ${entry.mc_z}`;
+    const coords = document.getElementById('playerPopupCoords');
+    coords.querySelector('span').textContent = `${entry.mc_x}, ${entry.mc_z}`;
+    coords.onclick = async () => {
+        await copyText(`${entry.mc_x}, ${entry.mc_z}`);
+        coords.querySelector('span').textContent = 'Copied!';
+        setTimeout(() => { if (popupPlayer === name) coords.querySelector('span').textContent = `${entry.mc_x}, ${entry.mc_z}`; }, 900);
+    };
+    document.getElementById('playerPopupBlock').setAttribute('class', `block ${entry.dimension}`);
 
+    // Follow: the map stays on them. Select: only marks them.
+    const following = followedPlayer === name && cameraFocus;
     const followBtn = document.getElementById('playerPopupFollowBtn');
-    followBtn.textContent = followedPlayer === name ? 'Unselect' : 'Select';
+    followBtn.textContent = following ? 'Stop following' : 'Follow';
     followBtn.onclick = () => {
+        setCameraFocus(!following);
+        if (!following) focusPlayer(name);
+        closePlayerPopup();
+    };
+    const selectBtn = document.getElementById('playerPopupSelectBtn');
+    selectBtn.textContent = followedPlayer === name ? 'Unselect' : 'Select';
+    selectBtn.onclick = () => {
         followedPlayer === name ? unfollowPlayer() : focusPlayer(name);
         closePlayerPopup();
+    };
+    const enderBtn = document.getElementById('enderBtn');
+    enderBtn.onclick = () => {
+        enderBtn.setAttribute('aria-expanded', String(enderBtn.getAttribute('aria-expanded') !== 'true'));
+        placePlayerCard();
     };
 
     showPopupInventory(name);
@@ -1427,25 +1902,29 @@ function openPlayerPopup(name) {
 
 let lockedServer = null; // the world shown as locked; its data is not asked for until it is unlocked
 
-/** Covers the map of a locked world, and asks for the password the first time. */
+/** Covers the map of a locked world with the form that asks for its password. */
 function setLocked(locked) {
     const server = getCurrentServer();
     document.getElementById('lockScreen').classList.toggle('hidden', !locked);
+    const world = worlds.find(w => w.name === server);
+    if (world && ['locked', 'unlocked'].includes(world.status) && (world.status === 'locked') !== locked) {
+        world.status = locked ? 'locked' : 'unlocked';
+        showSelection();
+    }
     if (!locked) { lockedServer = null; return; }
     if (lockedServer === server) return;
     lockedServer = server;
     closeContextMenu();
-    openUnlockDialog();
+    showUnlockForm();
 }
 
-function openUnlockDialog() {
+function showUnlockForm() {
     const server = getCurrentServer();
-    const dialog = document.getElementById('unlockDialog'), status = document.getElementById('unlockStatus');
+    const status = document.getElementById('unlockStatus');
     const password = document.getElementById('unlockPassword');
-    document.getElementById('unlockName').textContent = ARCHIVE_LABELS[server] ?? server;
+    document.getElementById('unlockName').textContent = worldLabel(server);
     password.value = '';
     status.textContent = '';
-    document.getElementById('unlockCancel').onclick = () => dialog.close();
     document.getElementById('unlockForm').onsubmit = async (event) => {
         event.preventDefault();
         status.textContent = 'Checking...';
@@ -1464,10 +1943,10 @@ function openUnlockDialog() {
             status.textContent = 'Could not reach the server';
             return;
         }
-        dialog.close();
+        password.value = '';
         document.getElementById('dimensionType').dispatchEvent(new Event('change')); // loads the map
     };
-    if (!dialog.open) dialog.showModal();
+    if (!touchScreen.matches) password.focus(); // on touch it would open the keyboard
 }
 
 function openDeleteDialog() {
@@ -1520,31 +1999,51 @@ function toggleTheme() {
     localStorage.setItem('theme', document.body.classList.toggle('dark') ? 'dark' : 'light');
 }
 
+function setCameraFocus(on) {
+    cameraFocus = on;
+    localStorage.setItem('cameraFocus', String(on));
+    updatePlayerPanel();
+}
+
 /** Writes the current state beside each toggle. */
 function refreshContextToggles() {
     const set = (id, text) => { document.getElementById(id).querySelector('.ctx-value').textContent = text; };
+    const setSwitch = (id, on) => document.getElementById(id).setAttribute('aria-checked', String(on));
     // more than two options: also which one it is, like "Grid (2/4)"
     const setOption = (id, labels, options, current) => set(id, `${labels[current]} (${options.indexOf(current) + 1}/${options.length})`);
     setOption('toggleTileOutlinesBtn', GRID_LABELS, Object.keys(GRID_LABELS), gridMode);
     setOption('cursorBtn', CURSOR_LABELS, Object.keys(CURSOR_LABELS), mapCursor);
     const dark = document.body.classList.contains('dark');
     set('themeBtn', dark ? 'Dark' : 'Light');
-    document.getElementById('solidTrailsLabel').textContent = dark ? 'Solid White' : 'Solid Black';
-    set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
+    document.getElementById('solidTrailsLabel').textContent = dark ? 'Solid white' : 'Solid black';
+    setSwitch('solidTrailsBtn', document.body.classList.contains('solid-trails'));
     setOption('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS, PLAYER_VISIBILITY_MODES, playerVisibility);
-    set('toggleHomesBtn', homesShown ? 'On' : 'Off');
+    setSwitch('toggleHomesBtn', homesShown);
     document.getElementById('focusedHomesBtn').style.display = homesShown ? '' : 'none';
-    set('focusPlayerBtn', cameraFocus ? 'On' : 'Off');
-    set('focusedHomesBtn', focusedHomesOnly ? 'On' : 'Off');
+    setSwitch('focusPlayerBtn', cameraFocus);
+    setSwitch('focusedHomesBtn', focusedHomesOnly);
+    set('layoutBtn', `${LAYOUTS[layout].label} (${Object.keys(LAYOUTS).indexOf(layout) + 1}/${Object.keys(LAYOUTS).length})`);
 }
 
 function createMapContextMenu(e) {
     if (e.target.closest('.home-pin')) { e.preventDefault(); return; } // homes have their own dialog
     e.preventDefault();
+    openMenu(map?.mouseEventToLatLng(e), e.clientX ?? 0, e.clientY ?? 0);
+}
+
+/** For touch: the menu for the spot under the crosshair, beside the button. */
+function openMenuFromButton() {
+    const button = document.getElementById('menuBtn');
+    const { bottom } = button.getBoundingClientRect();
+    const right = (button.closest('.g-rail') ?? button).getBoundingClientRect().right;
+    openMenu(map?.getCenter(), right, bottom);
+}
+
+function openMenu(latlng, left, top) {
     closeBuildPreview();
     closePlayerPopup();
+    closePops();
 
-    const latlng = map?.mouseEventToLatLng(e);
     const mc_x = Math.floor((latlng?.lng ?? CENTER.x) - CENTER.x);
     const mc_z = Math.floor(CENTER.y - (latlng?.lat ?? CENTER.y));
     const tileX = Math.floor(mc_x / TILE_SIZE);
@@ -1552,7 +2051,7 @@ function createMapContextMenu(e) {
     const menu = document.getElementById('contextMenu');
 
     document.getElementById('copyCoordinatesBtn').querySelector('.ctx-value').textContent = `${mc_x}, ${mc_z}`;
-    document.getElementById('copyTileBtn').querySelector('.ctx-value').textContent = `${tileX} ${tileY}`;
+    document.getElementById('copyTileBtn').querySelector('.ctx-value').textContent = `${tileX}, ${tileY}`;
     const close = closeContextMenu;
     document.getElementById('copyCoordinatesBtn').onclick = () => { copyText(`${mc_x}, ${mc_z}`); close(); };
     document.getElementById('copyTileBtn').onclick = () => { copyText(`${tileX} ${tileY}`); close(); };
@@ -1575,8 +2074,7 @@ function createMapContextMenu(e) {
         refreshContextToggles();
     };
     document.getElementById('focusPlayerBtn').onclick = () => {
-        cameraFocus = !cameraFocus;
-        localStorage.setItem('cameraFocus', String(cameraFocus));
+        setCameraFocus(!cameraFocus);
         refreshContextToggles();
         syncFollowedPlayerView(true);
     };
@@ -1600,15 +2098,19 @@ function createMapContextMenu(e) {
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { cycleGridMode(); refreshContextToggles(); };
     // Safari cannot apply the theme's colors to a picture
-    document.getElementById('screenshotRow').style.display = 'filter' in CanvasRenderingContext2D.prototype ? '' : 'none';
+    for (const id of ['screenshotAreaBtn', 'screenshotScreenBtn', 'sheetShotBtn']) {
+        document.getElementById(id).style.display = 'filter' in CanvasRenderingContext2D.prototype ? '' : 'none';
+    }
     document.getElementById('screenshotAreaBtn').onclick = () => { close(); screenshotArea(); };
     document.getElementById('screenshotScreenBtn').onclick = () => { close(); screenshotScreen(); };
+    document.getElementById('layoutBtn').onclick = () => { cycleLayout(); refreshContextToggles(); };
     document.getElementById('cursorBtn').onclick = () => { cycleCursor(); refreshContextToggles(); };
     document.getElementById('themeBtn').onclick = () => { toggleTheme(); refreshContextToggles(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); refreshContextToggles(); };
     refreshContextToggles();
 
-    positionFloatingElement(menu, e.clientX ?? 0, e.clientY ?? 0);
+    positionFloatingElement(menu, left, top);
+    menu.scrollTop = 0;
     setTimeout(() => document.addEventListener('click', closeContextMenuOutside), 0);
 }
 
@@ -1794,6 +2296,7 @@ function initDimensionSelector() {
         for (const k of Object.keys(playerMarkers)) delete playerMarkers[k];
 
         localStorage.setItem('dimensionType', select.value);
+        showSelection();
         createMapInstance();
         addTileLayer(select.value);
         await refreshTiles();
@@ -1838,17 +2341,6 @@ function initEventListeners() {
         if (!['INPUT', 'SELECT'].includes(e.target.tagName) && e.key.toLowerCase() === 'c') centerToOrigin();
     });
 
-    document.getElementById('playerPanelToggle').addEventListener('click', e => {
-        e.stopPropagation();
-        togglePlayerPanel();
-    });
-
-    document.addEventListener('click', e => {
-        if (!document.getElementById('playerPanel').contains(e.target)) {
-            document.getElementById('playerPanelDropdown').classList.add('hidden');
-        }
-    });
-
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', updateAllEdgeIndicators);
         window.visualViewport.addEventListener('scroll', updateAllEdgeIndicators);
@@ -1862,8 +2354,8 @@ function initEventListeners() {
 document.addEventListener('DOMContentLoaded', async () => {
     await initServerSelector();
     document.body.classList.toggle('solid-trails', localStorage.getItem('solidTrails') === 'true');
+    initControls();
     initEventListeners();
-    document.getElementById('lockOpenBtn').onclick = openUnlockDialog;
     initDimensionSelector(); // triggers first map load + player fetch
     applyTileOutlineState();
     applyPlayerVisibility();

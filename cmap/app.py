@@ -149,13 +149,16 @@ def view_token(server):
     return hmac.new(key, f"view {server}".encode(), hashlib.sha256).hexdigest()
 
 
+def may_view(request, server):
+    """Whether this browser has unlocked a locked map."""
+    # without a password of its own, a locked map stays shut: everyone knows the default one
+    return bool(read_password(SECRET_FILE)) and same(request.cookies.get(f"{VIEW_COOKIE}_{server}", ""), view_token(server))
+
+
 def check_view(request, *servers):
     """Stops the request if one of these maps is locked and this browser has not unlocked it."""
     for server in map(clean_name, servers):
-        if server not in LOCKED:
-            continue
-        # without a password of its own, a locked map stays shut: everyone knows the default one
-        if not read_password(SECRET_FILE) or not same(request.cookies.get(f"{VIEW_COOKIE}_{server}", ""), view_token(server)):
+        if server in LOCKED and not may_view(request, server):
             raise HTTPException(status_code=401, detail="This map is locked", headers={"Cache-Control": "no-store"})
 
 
@@ -191,8 +194,8 @@ def list_tiles(request: Request, dimension: str, server: str = DEFAULT):
     return tiles
 
 @app.get("/api/servers")
-def list_servers():
-    """The default server, plus every folder in the tiles repo that has players."""
+def list_servers(request: Request, status: bool = False):
+    """The default server, plus every folder in the tiles repo that has players. With ?status=true also whether each is locked."""
     try:
         names = sorted(os.listdir(TILES_DIR))
     except FileNotFoundError:
@@ -205,7 +208,18 @@ def list_servers():
         name for name in sorted(ARCHIVES)
         if os.path.isfile(os.path.join(server_folder(name), "players.json"))
     ]
-    return [DEFAULT] + live + archived
+    servers = [DEFAULT] + live + archived
+    if not status:
+        return servers
+
+    def status_of(name):
+        if name in ARCHIVES:
+            return "finished"
+        if name not in LOCKED:
+            return "open"
+        return "unlocked" if may_view(request, name) else "locked"
+
+    return [{"name": name, "status": status_of(name)} for name in servers]
 
 
 def load_players(server=DEFAULT):

@@ -143,6 +143,12 @@ Right-click a home on the web map to delete it. This needs the delete password (
 
 On STIER v1 a **Recap** button opens `/recap/`, a card for every player with inventory and stats. Its data is not in this repo: run `recap/build.py`, then `recap/export_cards.py`, and unzip `stier-v1-cards.zip` into `cmap/inventories/` on the server. Everything in it is public.
 
+## Layouts
+
+Right-click the map (on touch, the ⋮ button) and choose **Layout**: World card, Center dock, Status bar, Side rail or No boxes. Each has its own version for phones, and the browser remembers the choice. The controls grow with the window, so they stay readable on a 4K screen.
+
+To add one, describe its groups in `LAYOUTS` in `cmap/main.js` and place them in `cmap/styles.css`.
+
 ## Delete a map
 
 Right-click the map and choose **Delete Map**. It removes the selected server's tiles, players and CSV logs in every dimension. The database keeps its history.
