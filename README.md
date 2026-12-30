@@ -101,6 +101,8 @@ Names use a-z, 0-9, `-` and `_`. A named server's data is stored under `<name>/`
 2. Check what it would do: `python deploy-mods.py --dry-run`
 3. Upload: `python deploy-mods.py`, then restart the Minecraft server.
 
+It also sends the `/rules` text and the tips. Edit them in `server-config/`, one tip per line, and run it again; no restart is needed for those. The server's old copy is kept in `server-config/backup/`. Edits made directly on the server are replaced.
+
 `build-mods.ps1` runs it automatically after building, once the password is set. To leave a mod off the server, add it to `SKIP_MODS` in `.env`.
 
 ## Data

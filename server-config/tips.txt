@@ -1,0 +1,16 @@
+Homes: stand where you want your home and type /home set <name>. Later, type /home <name> from anywhere to go straight back.
+Managing homes: /home list shows every home you have saved, and /home delete <name> removes one you no longer need.
+Teleporting to friends: type /tpa <player> to ask if you can teleport to them. They choose by pressing the buttons or typing /accept or /deny.
+Bring a friend to you: type /tpahere <player> to ask them to teleport to where you are. They decide with /accept or /deny.
+Too many teleport requests? Type /deny with no name to turn down everyone waiting, or /deny <name> to turn down just one person.
+Going back: after you teleport somewhere, type /back to return to the spot you teleported from.
+Lost or too far out? Type /worldspawn to be taken back to the server's spawn point.
+Clans: play as a team with your friends. Type /clan to see how to create a clan, invite players, set ranks and give your group its own tag.
+Clan chat: type /cc and everything you say goes only to your clan. Type /cc again when you want to talk to everyone.
+Chat too busy? /focus mention shows only messages that name you, /focus discord shows only Discord chat, and /focus all shows everything again.
+Someone bothering you? Type /mute <name> to stop seeing their messages. Only you are affected, and /unmute <name> brings them back.
+Home warnings: you get a red message when someone comes near your home. If you trust them there, press [Ignore], and [Unignore] to undo it.
+Join our community: type /discord to get the invite link, then chat with everyone even when you are not in the game.
+New here, or not sure what is allowed? Type /rules to read the server rules. Following them keeps the server fun for everyone.
+Need staff help? Type /ticket, then grief, steal, player, bug, appeal or other, then describe what happened and where.
+Breaking a rule gives you a strike: the 1st is a warning, the 2nd is a 1 to 3 day ban and the 3rd is a permanent ban. Strikes stop counting after 30 days.

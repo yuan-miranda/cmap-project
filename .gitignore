@@ -15,5 +15,6 @@ textures/
 inventories/
 view3d/
 /cmap/world/
+/server-config/backup/
 
 rules-fabric/

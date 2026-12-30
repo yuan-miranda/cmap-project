@@ -1,14 +1,18 @@
-"""Uploads the newest jar of each of our mods in dist/ to the Minecraft server over FTP.
+"""Uploads the newest jar of each of our mods in dist/, and the texts in server-config/, to the Minecraft server over FTP.
 
   python deploy-mods.py            upload what changed and remove the older versions on the server
   python deploy-mods.py --dry-run  only show what it would do
   python deploy-mods.py --force    upload even if the server already has the same file
 
-The login is read from .env next to this file. Restart the server afterwards.
+The login is read from .env next to this file. Restart the server after new mods; the rules and tips
+change right away. If the server's copy of a text was different, it is kept in server-config/backup/.
 """
+import difflib
 import ftplib
+import io
 import re
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -68,6 +72,51 @@ def connect(env):
         return ftp
 
 
+def upload(ftp, name, data, exists):
+    """Sends it under another name first, so a broken upload never replaces a working file."""
+    part = name + ".part"
+    ftp.storbinary(f"STOR {part}", io.BytesIO(data))
+    if ftp.size(part) != len(data):
+        sys.exit(f"{name} did not upload completely, the server still has the old one.")
+    if exists:
+        ftp.delete(name)
+    ftp.rename(part, name)
+
+
+def deploy_texts(ftp, folder, dry):
+    """Makes the server's config texts the same as the ones in server-config/."""
+    texts = sorted((ROOT / "server-config").glob("*.txt"))
+    if not texts:
+        return
+    try:
+        ftp.cwd(folder)
+    except ftplib.error_perm:
+        sys.exit(f"The server has no '{folder}' folder. Set FTP_CONFIG_DIR in .env.")
+    on_server = [name.rsplit("/", 1)[-1] for name in ftp.nlst()]
+    ftp.voidcmd("TYPE I")
+    for text in texts:
+        new = text.read_bytes().replace(b"\r\n", b"\n")
+        old = io.BytesIO()
+        if text.name in on_server:
+            ftp.retrbinary(f"RETR {text.name}", old.write)
+        old = old.getvalue()
+        if old.replace(b"\r\n", b"\n") == new:
+            print(f"{text.name} is up to date")
+            continue
+        print(f"{'would update' if dry else 'updating'} {text.name}")
+        lines = [data.decode("utf-8", "replace").splitlines() for data in (old, new)]
+        for line in difflib.unified_diff(*lines, lineterm="", n=0):
+            if line[0] in "+-" and not line.startswith(("+++", "---")):
+                print(f"  {line}")
+        if dry:
+            continue
+        if old:
+            backup = ROOT / "server-config" / "backup"
+            backup.mkdir(exist_ok=True)
+            (backup / f"{text.stem}-{time.strftime('%Y%m%d-%H%M%S')}.txt").write_bytes(old)
+        upload(ftp, text.name, new, text.name in on_server)
+
+
 def main():
     dry, force = "--dry-run" in sys.argv, "--force" in sys.argv
     env = settings()
@@ -77,6 +126,7 @@ def main():
         sys.exit("There are no jars in dist.")
 
     ftp = connect(env)
+    home = ftp.pwd()
     folder = env.get("FTP_MODS_DIR") or "mods"
     try:
         ftp.cwd(folder)
@@ -97,23 +147,19 @@ def main():
         if not same or force:
             print(f"{'would upload' if dry else 'uploading'} {jar.name}")
             if not dry:
-                part = jar.name + ".part"
-                with jar.open("rb") as file:
-                    ftp.storbinary(f"STOR {part}", file)
-                if ftp.size(part) != jar.stat().st_size:
-                    sys.exit(f"{jar.name} did not upload completely, nothing was removed for it.")
-                if jar.name in on_server:
-                    ftp.delete(jar.name)
-                ftp.rename(part, jar.name)
+                upload(ftp, jar.name, jar.read_bytes(), jar.name in on_server)
         for name in older:
             print(f"{'would remove' if dry else 'removing'} {name}")
             if not dry:
                 ftp.delete(name)
+    ftp.cwd(home)
+    # the config folder is next to the mods folder
+    deploy_texts(ftp, env.get("FTP_CONFIG_DIR") or re.sub(r"[^/]+/*$", "config", folder), dry)
     ftp.quit()
     if changed and not dry:
         print("Done. Restart the Minecraft server to load the new mods.")
     elif not changed:
-        print("Nothing to update.")
+        print("No mods to update.")
 
 
 if __name__ == "__main__":
