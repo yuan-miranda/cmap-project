@@ -139,14 +139,72 @@ function isOnlineByTimestamp(last_seen) {
     return !!last_seen && (Date.now() / 1000 - last_seen) <= OFFLINE_THRESHOLD_S;
 }
 
+// "Played at least" in the player list: only players with that much play time are shown
+let playedFilter = localStorage.getItem('playedFilter') || '';
+let playtimes = {}; // seconds played, for the players whose statistics the mod has sent
+let playtimesServer = null;
+
+/** "30m", "5h" or "2d" in seconds, 0 for nothing, NaN for anything else. */
+function parseDuration(text) {
+    if (!text.trim()) return 0;
+    const match = /^\s*(\d+(?:\.\d+)?)\s*([mhd])\s*$/i.exec(text);
+    return match ? match[1] * { m: 60, h: 3600, d: 86400 }[match[2].toLowerCase()] : NaN;
+}
+
+function formatDuration(seconds) {
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+    return `${Math.floor(seconds / 8640) / 10}d`;
+}
+
+/** Whether a player has played long enough. While the selected player is one of the others, they still show. */
+function passesPlayedFilter(name) {
+    const least = parseDuration(playedFilter);
+    return !least || name === followedPlayer || playtimes[name] >= least;
+}
+
+/** Reads the play times, only while they are used. */
+async function loadPlaytimes() {
+    const server = getCurrentServer();
+    if (server !== playtimesServer) { playtimes = {}; playtimesServer = null; }
+    if (!playedFilter || lockedServer) return;
+    try {
+        const res = await fetch(`/api/playtimes?server=${server}`);
+        if (!res.ok || server !== getCurrentServer()) return;
+        playtimes = await res.json();
+        playtimesServer = server;
+    } catch { return; }
+    applyPlayerVisibility();
+    updatePlayerPanel();
+}
+
+function initPlayedFilter() {
+    const input = document.getElementById('playedInput');
+    input.value = playedFilter;
+    input.addEventListener('input', () => {
+        const wrong = Number.isNaN(parseDuration(input.value));
+        input.parentElement.classList.toggle('wrong', wrong);
+        if (wrong) return; // keeps the last one while typing
+        playedFilter = parseDuration(input.value) ? input.value.trim() : '';
+        localStorage.setItem('playedFilter', playedFilter);
+        applyPlayerVisibility();
+        updatePlayerPanel();
+        if (playedFilter && playtimesServer !== getCurrentServer()) loadPlaytimes();
+    });
+    loadPlaytimes();
+    setInterval(loadPlaytimes, 30000); // the mod sends new ones this often
+}
+
 /** Returns true when a player marker should be visible given the current visibility mode. */
 function shouldShowMarker(name) {
+    if (!passesPlayedFilter(name)) return false;
     const v = playerVisibility;
     return v === 'all' || v === 'marker-only' || (v === 'followed-only' && followedPlayer === name);
 }
 
 /** Returns true when a player edge indicator should be visible given the current visibility mode. */
 function shouldShowIndicator(name) {
+    if (!passesPlayedFilter(name)) return false;
     const v = playerVisibility;
     return v === 'all' || v === 'indicator-only' || (v === 'followed-only' && followedPlayer === name);
 }
@@ -1008,8 +1066,8 @@ function applyPlayerVisibility() {
         unfollowPlayer({ reapplyVisibility: false });
     }
     for (const name of Object.keys(playerMarkers)) {
-        const { marker } = playerMarkers[name];
-        if (shouldShowMarker(name)) {
+        const { marker, dimension } = playerMarkers[name];
+        if (shouldShowMarker(name) && dimension === getCurrentDimension()) {
             if (map && !map.hasLayer(marker)) marker.addTo(map);
         } else {
             if (map && map.hasLayer(marker)) marker.remove();
@@ -1087,6 +1145,7 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     updateHomePins();
     refreshPlayerMarkerAppearance(name);
     groupHeads();
+    if (playedFilter && reapplyVisibility) applyPlayerVisibility(); // the filter may hide them now
     if (map) setCoordinateDisplayFromLatLng(map.getCenter());
     updatePlayerPanel();
     if (reapplyVisibility && playerVisibility === 'followed-only') applyPlayerVisibility();
@@ -1359,7 +1418,7 @@ function playerRow(name) {
         row.append(tag);
     } else if (!online) {
         const seen = document.createElement('small');
-        seen.textContent = timeAgo(last_seen);
+        seen.textContent = playedFilter && name in playtimes ? formatDuration(playtimes[name]) : timeAgo(last_seen);
         row.append(seen);
     }
     if (dimension) row.append(blockIcon(dimension));
@@ -1383,10 +1442,10 @@ function updatePlayerPanel() {
     if (document.getElementById('playerPanelDropdown').classList.contains('hidden')) return; // filled when it opens
 
     const search = document.getElementById('playerSearch').value.trim().toLowerCase();
-    const matches = names.filter(name => name.toLowerCase().includes(search));
+    const matches = names.filter(name => name.toLowerCase().includes(search) && passesPlayedFilter(name));
     const list = document.getElementById('playerPanelList');
     // drawn again only when something in it changed
-    const key = JSON.stringify([matches.map(name => { const p = playerMarkers[name]; return [name, p.online, p.mc_x, p.mc_z, p.dimension, p.last_seen]; }), followedPlayer, cameraFocus, lockedServer]);
+    const key = JSON.stringify([matches.map(name => { const p = playerMarkers[name]; return [name, p.online, p.mc_x, p.mc_z, p.dimension, p.last_seen, playedFilter && playtimes[name]]; }), followedPlayer, cameraFocus, lockedServer]);
     if (list.childElementCount && key === shownRows) return;
     shownRows = key;
     const rows = [];
@@ -1403,7 +1462,7 @@ function updatePlayerPanel() {
     if (!rows.length) {
         const empty = document.createElement('div');
         empty.className = 'player-empty';
-        empty.textContent = lockedServer ? 'This world is locked' : names.length ? 'No player with that name' : 'No players yet';
+        empty.textContent = lockedServer ? 'This world is locked' : names.length && playedFilter && !search ? 'Nobody has played that long' : names.length ? 'No player with that name' : 'No players yet';
         rows.push(empty);
     }
     const scrolled = list.scrollTop;
@@ -1638,6 +1697,7 @@ function initControls() {
     byId('dims').addEventListener('scroll', () => { clearTimeout(settled); settled = setTimeout(pickSwipedDimension, 160); });
 
     byId('playerSearch').addEventListener('input', updatePlayerPanel);
+    initPlayedFilter();
     byId('worldMenu').addEventListener('click', (e) => { if (e.target === byId('worldMenu')) closePops(); }); // beside the names
     byId('sheetGridBtn').onclick = cycleGridMode;
     byId('sheetShotBtn').onclick = () => { closePops(); screenshotScreen(); };
@@ -1887,7 +1947,11 @@ function setLocked(locked) {
         world.status = locked ? 'locked' : 'unlocked';
         showSelection();
     }
-    if (!locked) { lockedServer = null; return; }
+    if (!locked) {
+        lockedServer = null;
+        if (playedFilter && playtimesServer !== server) loadPlaytimes(); // another world, or just unlocked
+        return;
+    }
     if (lockedServer === server) return;
     lockedServer = server;
     closeContextMenu();

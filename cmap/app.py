@@ -462,6 +462,13 @@ def get_inventory(request: Request, player: str, server: str = DEFAULT):
     return snapshot
 
 
+@app.get("/api/playtimes")
+def get_playtimes(request: Request, server: str = DEFAULT):
+    """Seconds played by each player whose statistics the mod has sent."""
+    check_view(request, server)
+    return {name: ticks // 20 for name, ticks in inventory.play_ticks(server).copy().items()}
+
+
 def open_url(url):
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     return urllib.request.urlopen(request, timeout=10)

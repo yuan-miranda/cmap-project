@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.ClickEvent;
@@ -31,6 +32,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -45,7 +47,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public class CmapFabric implements ModInitializer {
 	public static final String MOD_ID = "cmap-fabric";
@@ -55,6 +60,7 @@ public class CmapFabric implements ModInitializer {
 
 	private static final String API_INVENTORY = "https://cmap-project.ddns.net/api/inventory";
 	private static final int SNAPSHOT_TICKS = 600; // 30 seconds
+	private static final int OFFLINE_TICKS = 6000; // 5 minutes
 
 	private static final String API_HOMES = "https://cmap-project.ddns.net/api/homes";
 	private static final int HOMES_TICKS = 200; // 10 seconds
@@ -79,6 +85,10 @@ public class CmapFabric implements ModInitializer {
 	private JsonArray coordinateBuffer = new JsonArray();
 	// last snapshot the server accepted, so unchanged inventories are not sent again
 	private final Map<UUID, String> lastSnapshots = new ConcurrentHashMap<>();
+	// inventories on their way to the site; the server waits for them before it closes
+	private final Set<CompletableFuture<?>> sending = ConcurrentHashMap.newKeySet();
+	// also read by the thread of OfflineInventories
+	private final Set<UUID> online = ConcurrentHashMap.newKeySet();
 
 	private String configuredName = ""; // from config/cmap.json; blank means use the world name
 	private String serverName = "default";
@@ -112,6 +122,7 @@ public class CmapFabric implements ModInitializer {
 			lastKnownPlayerCoordinates.clear();
 			coordinateBuffer = new JsonArray();
 			lastSnapshots.clear();
+			online.clear();
 			lastHomes = "";
 			alerted.clear();
 			savedHomes = new JsonObject();
@@ -137,39 +148,87 @@ public class CmapFabric implements ModInitializer {
 				sendHomes(server);
 			}
 
+			// catches what was missed: changed while offline, or not sent because the site or this server was down
+			if (server.getTickCount() % OFFLINE_TICKS == 0) {
+				sendOfflineInventories(server, false, line -> { });
+			}
+
 			if (server.getTickCount() % 40 == 0 && !coordinateBuffer.isEmpty()) {
 				sendCoordinates();
 			}
 		});
 
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> online.add(handler.getPlayer().getUUID()));
 		// the final state of a player who leaves
-		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> sendSnapshot(handler.getPlayer()));
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			sendSnapshot(handler.getPlayer());
+			online.remove(handler.getPlayer().getUUID());
+		});
+
+		// everyone was just disconnected; without this the program ends before their inventories are out
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			try {
+				CompletableFuture.allOf(sending.toArray(new CompletableFuture[0])).get(5, TimeUnit.SECONDS);
+			} catch (Exception e) {
+				LOGGER.warn("[CmapFabric] Not every inventory was sent before closing, the rest goes out at the next start.");
+			}
+		});
+
+		// players who were never online while this mod sent inventories, and what a crash kept from being sent
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> sendOfflineInventories(server, false, line -> { }));
+	}
+
+	private boolean sendOfflineInventories(MinecraftServer server, boolean all, Consumer<String> report) {
+		try {
+			return OfflineInventories.send(server, serverName, API_INVENTORY, HTTP_CLIENT, knownNames(server), online, all, report);
+		} catch (Exception e) {
+			LOGGER.warn("[CmapFabric] Could not read player names: {}", e.toString());
+			return false;
+		}
+	}
+
+	/** /cmap inventories: sends everyone's inventory again, online or not. */
+	private int sendAllInventories(CommandSourceStack source) {
+		MinecraftServer server = source.getServer();
+		lastSnapshots.clear();
+		server.getPlayerList().getPlayers().forEach(this::sendSnapshot);
+		boolean started = sendOfflineInventories(server, true, line -> source.sendSystemMessage(Component.literal(line)));
+		source.sendSystemMessage(Component.literal(started ? "Sending everyone's inventory to the map..." : "Still busy with the last one, try again in a moment."));
+		return started ? 1 : 0;
+	}
+
+	/**
+	 * Player id -> name, from the online players, usercache.json and the names remembered
+	 * from earlier (usercache.json forgets players after a while).
+	 */
+	private static JsonObject knownNames(MinecraftServer server) throws IOException {
+		Path namesFile = FabricLoader.getInstance().getConfigDir().resolve("cmap-names.json");
+		JsonObject names = Files.exists(namesFile)
+				? GSON.fromJson(Files.readString(namesFile), JsonObject.class) : new JsonObject();
+		String before = names.toString();
+		Path cache = FabricLoader.getInstance().getGameDir().resolve("usercache.json");
+		if (Files.exists(cache)) {
+			for (JsonElement entry : GSON.fromJson(Files.readString(cache), JsonArray.class)) {
+				JsonObject user = entry.getAsJsonObject();
+				names.addProperty(user.get("uuid").getAsString(), user.get("name").getAsString());
+			}
+		}
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			names.addProperty(player.getUUID().toString(), player.getName().getString());
+		}
+		if (!names.toString().equals(before)) Files.writeString(namesFile, GSON.toJson(names));
+		return names;
 	}
 
 	/**
 	 * Sends every /home saved by the Simple TPA mod, including homes set before this existed.
-	 * The file only has player ids, so names come from the online players, usercache.json
-	 * and the names remembered from earlier (usercache.json forgets players after a while).
+	 * The file only has player ids, so names come from knownNames.
 	 */
 	private void sendHomes(MinecraftServer server) {
 		Path file = server.getWorldPath(LevelResource.ROOT).resolve("simple-tpa-homes.json");
 		if (Files.notExists(file)) return;
 		try {
-			Path namesFile = FabricLoader.getInstance().getConfigDir().resolve("cmap-names.json");
-			JsonObject names = Files.exists(namesFile)
-					? GSON.fromJson(Files.readString(namesFile), JsonObject.class) : new JsonObject();
-			String before = names.toString();
-			Path cache = FabricLoader.getInstance().getGameDir().resolve("usercache.json");
-			if (Files.exists(cache)) {
-				for (JsonElement entry : GSON.fromJson(Files.readString(cache), JsonArray.class)) {
-					JsonObject user = entry.getAsJsonObject();
-					names.addProperty(user.get("uuid").getAsString(), user.get("name").getAsString());
-				}
-			}
-			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				names.addProperty(player.getUUID().toString(), player.getName().getString());
-			}
-			if (!names.toString().equals(before)) Files.writeString(namesFile, GSON.toJson(names));
+			JsonObject names = knownNames(server);
 
 			JsonArray homes = new JsonArray();
 			for (var owner : GSON.fromJson(Files.readString(file), JsonObject.class).entrySet()) {
@@ -262,6 +321,9 @@ public class CmapFabric implements ModInitializer {
 
 	/** /home ignore|unignore <player> <home>, and /home ignored. Joins the /home of Simple TPA. The chat buttons run these. */
 	private void registerCommands() {
+		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
+			dispatcher.register(Commands.literal("cmap").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+				.then(Commands.literal("inventories").executes(c -> sendAllInventories(c.getSource())))));
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
 			dispatcher.register(Commands.literal("home")
 				.then(Commands.literal("ignore").then(Commands.argument("player", StringArgumentType.word())
@@ -468,7 +530,7 @@ public class CmapFabric implements ModInitializer {
 					.header("Content-Type", "application/json")
 					.POST(HttpRequest.BodyPublishers.ofString(payload))
 					.build();
-			HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+			CompletableFuture<Void> sent = HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
 					.thenAccept(response -> {
 						if (response.statusCode() == 200) {
 							lastSnapshots.put(uuid, payload);
@@ -480,6 +542,8 @@ public class CmapFabric implements ModInitializer {
 						LOGGER.error("[CmapFabric] Failed to send inventory: {}", e.getMessage());
 						return null;
 					});
+			sending.add(sent);
+			sent.whenComplete((done, error) -> sending.remove(sent));
 		} catch (Exception e) {
 			LOGGER.warn("[CmapFabric] Could not read inventory: {}", e.toString());
 		}

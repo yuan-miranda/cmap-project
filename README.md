@@ -125,9 +125,11 @@ Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 
 
 ## Player inventories
 
-The mod sends each player's inventory, ender chest and main statistics every 30 seconds when they change, and when the player leaves. Click a player's head on the map to see the inventory and ender chest. They are public to anyone who can open the map.
+The mod sends each player's inventory, ender chest and main statistics every 30 seconds when they change, and when the player leaves. Players who are offline are read from the files Minecraft saves: at every start and every 5 minutes it sends those that changed, so nothing stays old after a crash or a stop. `/cmap inventories` (admins) sends everyone's again right away. Click a player's head on the map to see the inventory and ender chest. They are public to anyone who can open the map.
 
 `setup.sh` runs `cmap/get_textures.py`, which downloads the Minecraft client from Mojang to make the item pictures.
+
+**Played at least** in the player list hides everyone with less play time, on the map and in the list. Type a number with m, h or d, like `30m`, `5h` or `2d`.
 
 ## Home warnings
 

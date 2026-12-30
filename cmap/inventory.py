@@ -11,6 +11,8 @@ from servers import clean_name
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inventories")
 SIZES = {"inventory": 36, "worn": 5, "ender": 27}
+# server -> player -> ticks played, so listing them does not read hundreds of files each time
+_play_ticks = {}
 STATS = ("play_ticks", "deaths", "mob_kills", "player_kills", "mined", "level")
 
 
@@ -49,6 +51,9 @@ def save(data):
     with open(path + ".tmp", "w", encoding="utf-8") as file:
         json.dump(snapshot, file, separators=(",", ":"))
     os.replace(path + ".tmp", path)
+    server = clean_name(data.get("server"))
+    if server in _play_ticks and "play_ticks" in snapshot["stats"]:
+        _play_ticks[server][data["player_name"]] = snapshot["stats"]["play_ticks"]
     return True
 
 
@@ -63,5 +68,23 @@ def load(server, player):
         return None
 
 
+def play_ticks(server):
+    """Ticks played by every player who has a snapshot."""
+    server = clean_name(server)
+    if server not in _play_ticks:
+        try:
+            files = [f for f in os.listdir(os.path.join(FOLDER, server)) if f.endswith(".json")]
+        except OSError:
+            files = []
+        found = {}
+        for file in files:
+            stats = (load(server, file.removesuffix(".json")) or {}).get("stats") or {}
+            if "play_ticks" in stats:
+                found[file.removesuffix(".json")] = stats["play_ticks"]
+        _play_ticks[server] = found
+    return _play_ticks[server]
+
+
 def delete(server):
+    _play_ticks.pop(clean_name(server), None)
     shutil.rmtree(os.path.join(FOLDER, clean_name(server)), ignore_errors=True)
