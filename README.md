@@ -145,7 +145,7 @@ On STIER v1 a **Recap** button opens `/recap/`, a card for every player with inv
 
 ## Layouts
 
-Right-click the map (on touch, the ⋮ button) and choose **Layout**: World card, Center dock, Status bar, Side rail or No boxes. Each has its own version for phones, and the browser remembers the choice. The controls grow with the window, so they stay readable on a 4K screen.
+Right-click the map (on touch, the ⋮ button) and choose **Layout**: Status bar or No boxes. Each has its own version for phones, and the browser remembers the choice. The controls grow with the window, so they stay readable on a 4K screen.
 
 To add one, describe its groups in `LAYOUTS` in `cmap/main.js` and place them in `cmap/styles.css`.
 

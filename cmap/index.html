@@ -33,7 +33,7 @@
     <div id="hud"></div>
     <div id="parts" hidden>
         <button type="button" class="world-btn" id="worldBtn" aria-haspopup="true">
-            <span class="world-icon"></span><span class="world-name"></span><svg class="ctx-icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg><span class="tab-label">Worlds</span>
+            <span class="world-icon"></span><span class="world-name"></span><svg class="ctx-icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
         </button>
         <div class="dims" id="dims" role="group" aria-label="Dimension">
             <button type="button" data-dimension="overworld"><svg class="block overworld" viewBox="0 0 24 24" aria-hidden="true"><use href="#blockShape" /></svg><span>Overworld</span></button>
@@ -46,18 +46,12 @@
             <span class="coords-sub sub-tile" title="Tile">Tile <span id="tileX">0</span>, <span id="tileY">0</span></span>
             <span class="coords-sub sub-zoom" title="Zoom">Zoom <span id="zoomDisplay">0</span></span>
             <span class="coords-sub sub-world"><svg class="block" viewBox="0 0 24 24" aria-hidden="true"><use href="#blockShape" /></svg><span class="world-name"></span></span>
-            <span class="coords-sub sub-dimension"></span>
         </div>
         <button type="button" class="player-toggle" id="playerPanelToggle" aria-haspopup="true" title="Players">
             <span class="heads" id="playerHeads"><img src="images/Player.png" alt=""></span>
             <span class="player-count"><b id="playersOnline">0</b><span class="of-all"> of <span id="playersAll">0</span></span><span class="online-word"> online</span></span>
-            <span class="tab-label">Players</span>
         </button>
         <button type="button" class="round-btn" id="menuBtn" aria-label="Map menu"><svg class="ctx-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></svg></button>
-        <div class="zoom-btns" id="zoomBtns">
-            <button type="button" id="zoomInBtn" aria-label="Zoom in">+</button>
-            <button type="button" id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
-        </div>
         <div class="scale-bar" id="scaleBar"><span></span><i></i></div>
         <a class="recap-btn" id="recapBtn" href="/recap/" hidden>Recap</a>
         <button type="button" class="grab" id="sheetGrab" aria-label="Open or close the panel"></button>

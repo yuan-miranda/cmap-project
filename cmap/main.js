@@ -33,28 +33,11 @@ const CURSOR_LABELS = {
 
 // How the controls are arranged. Each group is [its classes in styles.css, then the ids of what it holds];
 // "wide" is for computers, tablets and phones held sideways, "phone" for windows up to 600px wide.
-const CORNER = ['g-tr', 'recapBtn', 'playerPanelToggle', 'menuBtn'];
-const RECAP = ['g-tl g-recap', 'recapBtn'];
 const LAYOUTS = {
-    'card': {
-        label: 'World card',
-        wide: [['panel g-tl g-card', 'worldBtn', 'dims'], ['panel g-bl g-coords', 'coords'], ['panel g-br', 'zoomBtns'], CORNER],
-        phone: [['panel g-top', 'worldBtn', 'playerPanelToggle'], ['g-chips', 'dims'], RECAP, ['panel g-bl g-coords', 'coords'], ['g-br', 'menuBtn']],
-    },
-    'dock': {
-        label: 'Center dock',
-        wide: [['panel g-dock', 'worldBtn', 'dims', 'coords'], CORNER],
-        phone: [['panel g-dock', 'worldBtn', 'dims', 'playerPanelToggle'], ['g-label', 'coords'], ['g-tr', 'recapBtn', 'menuBtn']],
-    },
     'bar': {
         label: 'Status bar',
         wide: [['g-bar', 'worldBtn', 'dims', 'coords', 'playerPanelToggle', 'menuBtn'], ['g-tr', 'recapBtn']],
         phone: [['g-sheet', 'sheetGrab', 'coords', 'playerPanelToggle', 'dims', 'worldMenu', 'sheetActions'], ['g-tr', 'recapBtn']],
-    },
-    'rail': {
-        label: 'Side rail',
-        wide: [['g-rail', 'worldBtn', 'dims', 'playerPanelToggle', 'menuBtn'], ['panel g-bl g-coords', 'coords'], ['g-tr', 'recapBtn']],
-        phone: [['g-tabs', 'dims', 'worldBtn', 'playerPanelToggle'], ['panel g-tl g-coords', 'coords'], ['g-tr', 'recapBtn', 'menuBtn']],
     },
     'bare': {
         label: 'No boxes',
@@ -98,11 +81,11 @@ const resolvedAvatarUrls = new Map();
 let playerPopupOutsideHandler = null;
 
 let layout = localStorage.getItem('layout');
-if (!(layout in LAYOUTS)) layout = 'card';
+if (!(layout in LAYOUTS)) layout = 'bar';
 const phoneScreen = window.matchMedia('(max-width: 600px)');
 const touchScreen = window.matchMedia('(pointer: coarse)');
 let worlds = []; // [{ name, status }], status: open, locked, unlocked or finished
-let edgeInset = { left: 0, bottom: 0 }; // what a bar along the edge covers
+let barHeight = 0; // what the status bar covers of the map
 
 // =====================================================================
 // UTILITIES
@@ -1297,10 +1280,9 @@ function updateEdgeIndicator(name) {
     el.classList.remove('hidden');
     el.classList.toggle('offline', !entry.online);
 
-    // on the edge of what is left beside a bar or rail
-    const cx = (W + edgeInset.left) / 2, cy = (H - edgeInset.bottom) / 2;
+    const cx = W / 2, cy = (H - barHeight) / 2; // above the status bar
     const dx = pt.x - cx, dy = pt.y - cy;
-    const halfW = (W - edgeInset.left) / 2 - EDGE_MARGIN / 2, halfH = cy - EDGE_MARGIN;
+    const halfW = cx - EDGE_MARGIN / 2, halfH = cy - EDGE_MARGIN;
     const absDx = Math.abs(dx), absDy = Math.abs(dy);
     let ex, ey;
     if (absDx < 0.001 && absDy < 0.001) {
@@ -1464,8 +1446,7 @@ function applyLayout() {
     worldMenu.classList.toggle('hidden', !inline);
     worldMenu.removeAttribute('style');
 
-    const side = hud.querySelector('.g-rail'), bottom = hud.querySelector('.g-bar, .g-tabs, .g-sheet');
-    edgeInset = { left: side?.offsetWidth ?? 0, bottom: bottom?.offsetHeight ?? 0 };
+    barHeight = hud.querySelector('.g-bar, .g-sheet')?.offsetHeight ?? 0;
     showSelection();
     if (map) { updateAllEdgeIndicators(); placePlayerCard(); }
 }
@@ -1530,7 +1511,6 @@ function showSelection() {
         button.title = dimensionLabel(button.dataset.dimension);
         document.getElementById('dimDots').children[i].classList.toggle('on', chosen);
     });
-    document.querySelector('.sub-dimension').textContent = dimensionLabel(dimension);
     document.querySelector('.sub-world .block').setAttribute('class', `block ${dimension}`);
     scrollToDimension();
 }
@@ -1596,24 +1576,17 @@ function togglePop(id) {
     placePop(pop, button);
 }
 
-/** Puts a panel beside its button, on the side with more room. On phones styles.css places it. */
+/** Puts a panel above or below its button, where there is more room. On phones styles.css places it. */
 function placePop(pop, button) {
     pop.removeAttribute('style');
     if (isPhone()) return;
-    const gap = 8, group = button.closest('.g');
-    const from = button.getBoundingClientRect(), box = group.getBoundingClientRect();
+    const gap = 8;
+    const from = button.getBoundingClientRect();
     const set = (styles) => { for (const [name, value] of Object.entries(styles)) pop.style[name] = `${Math.round(value)}px`; };
-    if (group.classList.contains('g-rail')) {
-        set({ left: box.right + gap, maxHeight: innerHeight - 2 * gap });
-        const top = Math.min(from.top, innerHeight - pop.offsetHeight - gap);
-        set({ top: Math.max(gap, top) });
-        return;
-    }
-    const panel = group.classList.contains('panel') || group.classList.contains('g-bar') ? box : from; // clear of the whole panel
-    const below = panel.top + panel.bottom < innerHeight;
-    if (below) set({ top: panel.bottom + gap, maxHeight: Math.min(innerHeight - panel.bottom - 2 * gap, 36 * remSize()) });
-    else set({ bottom: innerHeight - panel.top + gap, maxHeight: Math.min(panel.top - 2 * gap, 36 * remSize()) });
-    const left = from.left + from.right > innerWidth ? from.right - pop.offsetWidth : Math.min(from.left, panel === box ? box.left + gap : from.left);
+    const tallest = 36 * remSize();
+    if (from.top + from.bottom < innerHeight) set({ top: from.bottom + gap, maxHeight: Math.min(innerHeight - from.bottom - 2 * gap, tallest) });
+    else set({ bottom: innerHeight - from.top + gap, maxHeight: Math.min(from.top - 2 * gap, tallest) });
+    const left = from.left + from.right > innerWidth ? from.right - pop.offsetWidth : from.left;
     set({ left: Math.max(gap, Math.min(left, innerWidth - pop.offsetWidth - gap)) });
 }
 
@@ -1661,8 +1634,6 @@ function initControls() {
 
     byId('playerSearch').addEventListener('input', updatePlayerPanel);
     byId('worldMenu').addEventListener('click', (e) => { if (e.target === byId('worldMenu')) closePops(); }); // beside the names
-    byId('zoomInBtn').onclick = () => map.zoomIn(1);
-    byId('zoomOutBtn').onclick = () => map.zoomOut(1);
     byId('sheetGridBtn').onclick = cycleGridMode;
     byId('sheetShotBtn').onclick = () => { closePops(); screenshotScreen(); };
     byId('menuBtn').onclick = byId('sheetMoreBtn').onclick = () => { closePops(); openMenuFromButton(); };
@@ -2033,9 +2004,7 @@ function createMapContextMenu(e) {
 
 /** For touch: the menu for the spot under the crosshair, beside the button. */
 function openMenuFromButton() {
-    const button = document.getElementById('menuBtn');
-    const { bottom } = button.getBoundingClientRect();
-    const right = (button.closest('.g-rail') ?? button).getBoundingClientRect().right;
+    const { right, bottom } = document.getElementById('menuBtn').getBoundingClientRect();
     openMenu(map?.getCenter(), right, bottom);
 }
 
