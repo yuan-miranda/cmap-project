@@ -989,6 +989,7 @@ function createMapInstance() {
         updateAllEdgeIndicators();
     });
     map.on('move zoom', updateAllEdgeIndicators);
+    map.on('move zoom moveend zoomend resize', updateCrosshair);
     map.on('move zoom zoomend resize', () => placePlayerCard());
     // glide along with the head while Leaflet animates a zoom
     map.on('zoomanim', ({ center, zoom }) => placePlayerCard({ center, zoom }));
@@ -1093,14 +1094,24 @@ function applyPlayerVisibility() {
     offlineHeads?.refresh();
 }
 
+/** The touch crosshair gets out of the way while the selected player's head is under it. */
+function updateCrosshair() {
+    const marker = playerMarkers[followedPlayer]?.marker;
+    const covering = !!marker && !!map?.hasLayer(marker)
+        && map.latLngToContainerPoint(marker.getLatLng()).distanceTo(map.getSize().divideBy(2)) < 1.75 * remSize();
+    document.querySelector('.crosshair').classList.toggle('covering', covering);
+}
+
 /** Puts a player's marker on the map or takes it off. */
 function syncMarkerOnMap(name) {
     const { marker, dimension } = playerMarkers[name];
     if (!map) return;
     const wanted = shouldShowMarker(name) && dimension === getCurrentDimension();
-    if (wanted === map.hasLayer(marker)) return;
-    if (wanted) marker.addTo(map);
-    else marker.remove();
+    if (wanted !== map.hasLayer(marker)) {
+        if (wanted) marker.addTo(map);
+        else marker.remove();
+    }
+    if (name === followedPlayer) updateCrosshair();
 }
 
 function cyclePlayerVisibility() {
@@ -1169,6 +1180,7 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
     localStorage.removeItem('followedPlayer');
     updateHomePins();
     refreshPlayerMarkerAppearance(name);
+    updateCrosshair();
     groupHeads();
     if (playedFilter && reapplyVisibility) applyPlayerVisibility(); // the filter may hide them now
     if (map) setCoordinateDisplayFromLatLng(map.getCenter());
@@ -1190,13 +1202,16 @@ function refreshPlayerMarkerAppearance(name) {
     const icon = makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name });
     if (entry.marker.options.icon !== icon) entry.marker.setIcon(icon); // setIcon rebuilds the element
     applyMarkerTitle(entry.marker, name);
-    if (entry.online && !entry.marker.getTooltip()) {
-        const text = document.createElement('span'); // as text, so a name is never read as HTML
-        text.textContent = name;
-        entry.marker.bindTooltip(text, { permanent: true, direction: 'bottom', className: 'head-name', offset: [0, 0], opacity: 1 });
-    } else if (!entry.online && entry.marker.getTooltip()) {
-        entry.marker.unbindTooltip();
-    }
+    // names under the players online; the selected player's goes above the head, clear of their inventory
+    const side = followedPlayer === name ? 'top' : entry.online ? 'bottom' : null;
+    const tooltip = entry.marker.getTooltip();
+    if ((tooltip?.options.direction ?? null) === side) return;
+    entry.marker.unbindTooltip();
+    if (!side) return;
+    const text = document.createElement('span'); // as text, so a name is never read as HTML
+    text.textContent = name;
+    const className = side === 'top' ? 'head-name above' : 'head-name';
+    entry.marker.bindTooltip(text, { permanent: true, direction: side, className, offset: [0, 0], opacity: 1 });
 }
 
 let iconSize = 16; // of map icons, see showZoom
@@ -1856,6 +1871,7 @@ function initControls() {
 
     byId('playerSearch').addEventListener('input', updatePlayerPanel);
     initPlayedFilter();
+    initMiniToggle();
     byId('worldMenu').addEventListener('click', (e) => { if (e.target === byId('worldMenu')) closePops(); }); // beside the names
     byId('sheetGridBtn').onclick = cycleGridMode;
     byId('sheetShotBtn').onclick = () => { closePops(); screenshotScreen(); };
@@ -1925,6 +1941,25 @@ function placePlayerCard(zoomTo) {
     popup.style.left = `${Math.round(left)}px`;
     popup.style.top = `${Math.round(top)}px`;
     popup.style.transform = `scale(${scale})`;
+}
+
+/** The button on the small inventory folds it away, and brings it back. */
+function initMiniToggle() {
+    const popup = document.getElementById('playerPopup');
+    const button = document.getElementById('miniToggle');
+    const show = (folded) => {
+        popup.classList.toggle('folded', folded);
+        button.title = folded ? 'Show inventory' : 'Hide inventory';
+        button.setAttribute('aria-label', button.title);
+    };
+    show(localStorage.getItem('miniFolded') === 'true');
+    button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const folded = !popup.classList.contains('folded');
+        localStorage.setItem('miniFolded', String(folded));
+        show(folded);
+        placePlayerCard();
+    });
 }
 
 /** Shows the followed player's small inventory unless a card was clicked open. */
