@@ -178,33 +178,51 @@ async function loadPlaytimes() {
     updatePlayerPanel();
 }
 
+/** The filter can be typed in the player list and in the menu. */
 function initPlayedFilter() {
-    const input = document.getElementById('playedInput');
-    input.value = playedFilter;
-    input.addEventListener('input', () => {
-        const wrong = Number.isNaN(parseDuration(input.value));
-        input.parentElement.classList.toggle('wrong', wrong);
-        if (wrong) return; // keeps the last one while typing
-        playedFilter = parseDuration(input.value) ? input.value.trim() : '';
-        localStorage.setItem('playedFilter', playedFilter);
-        applyPlayerVisibility();
-        updatePlayerPanel();
-        if (playedFilter && playtimesServer !== getCurrentServer()) loadPlaytimes();
-    });
+    const inputs = [...document.querySelectorAll('.played-at-least input')];
+    for (const input of inputs) {
+        input.value = playedFilter;
+        input.addEventListener('input', () => {
+            const seconds = parseDuration(input.value), wrong = Number.isNaN(seconds);
+            input.parentElement.classList.toggle('wrong', wrong);
+            if (wrong) return; // keeps the last one while typing
+            playedFilter = seconds ? input.value.trim() : '';
+            localStorage.setItem('playedFilter', playedFilter);
+            for (const other of inputs) {
+                if (other === input) continue;
+                other.value = playedFilter;
+                other.parentElement.classList.remove('wrong');
+            }
+            applyPlayerVisibility();
+            updatePlayerPanel();
+            if (playedFilter && playtimesServer !== getCurrentServer()) loadPlaytimes();
+        });
+    }
     loadPlaytimes();
     setInterval(loadPlaytimes, 30000); // the mod sends new ones this often
 }
 
-/** Returns true when a player marker should be visible given the current visibility mode. */
+/** Offline players are painted together by offlineHeads. Everyone else, and whoever is selected, has a marker. */
+function isPainted(name) {
+    return name !== followedPlayer && !playerMarkers[name]?.online;
+}
+
+/** Returns true when a player marker should be on the map given the current visibility mode. */
 function shouldShowMarker(name) {
+    return !isPainted(name) && isShown(name);
+}
+
+/** Returns true when a player's head should be visible given the current visibility mode. */
+function isShown(name) {
     if (!passesPlayedFilter(name)) return false;
     const v = playerVisibility;
     return v === 'all' || v === 'marker-only' || (v === 'followed-only' && followedPlayer === name);
 }
 
-/** Returns true when a player edge indicator should be visible given the current visibility mode. */
+/** Returns true when a player edge indicator should be visible given the current visibility mode. Offline players have none, unless selected. */
 function shouldShowIndicator(name) {
-    if (!passesPlayedFilter(name)) return false;
+    if (isPainted(name) || !passesPlayedFilter(name)) return false;
     const v = playerVisibility;
     return v === 'all' || v === 'indicator-only' || (v === 'followed-only' && followedPlayer === name);
 }
@@ -979,9 +997,12 @@ function createMapInstance() {
         document.body.classList.toggle('zoomed-out', map.getZoom() < 0);
         // Map icons are 16px, and 2px smaller for each level below 0 down to 4px, so they don't hide the trails
         // Players online are half as large again. All of them grow with the controls on large screens.
-        const icon = Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0)) * remSize() / 16;
-        document.documentElement.style.setProperty('--icon-size', `${icon}px`);
-        document.documentElement.style.setProperty('--head-size', `${icon * 1.5}px`);
+        const size = Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0)) * remSize() / 16;
+        if (size !== iconSize || !map.getContainer().style.getPropertyValue('--icon-size')) {
+            iconSize = size;
+            map.getContainer().style.setProperty('--icon-size', `${size}px`);
+            map.getContainer().style.setProperty('--head-size', `${size * 1.5}px`);
+        }
         document.body.classList.toggle('tiny-heads', map.getZoom() < -4);
         showScaleBar();
     };
@@ -991,6 +1012,8 @@ function createMapInstance() {
     map.getContainer().addEventListener('wheel', zoomWithWheel, { passive: false });
     map.on('mousedown unload', endWheelZoom);
     showZoom();
+    map.createPane('offlineHeads').style.zIndex = 590; // under the markers
+    offlineHeads = new OfflineHeads().addTo(map);
 }
 
 /** A round number of blocks, and a line that long. Only the "No boxes" layout shows it. */
@@ -1041,17 +1064,13 @@ function addMarker(icon, y, x, title, text = '') {
     return marker;
 }
 
-function addPlayerMarker(icon, y, x, playerName) {
-    const marker = L.marker([y, x]).addTo(map);
-    if (icon) marker.setIcon(icon);
+function makePlayerMarker(icon, y, x, playerName) {
+    const marker = L.marker([y, x], { icon });
     marker._cmap_title = playerName;
     marker.on('add', () => applyMarkerTitle(marker, playerName));
-    applyMarkerTitle(marker, playerName);
     marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
-        focusPlayer(playerName, { jump: false }); // clicking a head selects it
-        closePlayerPopup();
-        openPlayerPopup(playerName);
+        selectFromMap(playerName);
     });
     return marker;
 }
@@ -1066,16 +1085,22 @@ function applyPlayerVisibility() {
         unfollowPlayer({ reapplyVisibility: false });
     }
     for (const name of Object.keys(playerMarkers)) {
-        const { marker, dimension } = playerMarkers[name];
-        if (shouldShowMarker(name) && dimension === getCurrentDimension()) {
-            if (map && !map.hasLayer(marker)) marker.addTo(map);
-        } else {
-            if (map && map.hasLayer(marker)) marker.remove();
-        }
+        syncMarkerOnMap(name);
         if (!shouldShowIndicator(name)) edgeIndicatorEls[name]?.classList.add('hidden');
     }
     updateAllEdgeIndicators();
     groupHeads();
+    offlineHeads?.refresh();
+}
+
+/** Puts a player's marker on the map or takes it off. */
+function syncMarkerOnMap(name) {
+    const { marker, dimension } = playerMarkers[name];
+    if (!map) return;
+    const wanted = shouldShowMarker(name) && dimension === getCurrentDimension();
+    if (wanted === map.hasLayer(marker)) return;
+    if (wanted) marker.addTo(map);
+    else marker.remove();
 }
 
 function cyclePlayerVisibility() {
@@ -1159,6 +1184,9 @@ function unfollowPlayer({ reapplyVisibility = true } = {}) {
 function refreshPlayerMarkerAppearance(name) {
     const entry = playerMarkers[name];
     if (!entry) return;
+    syncMarkerOnMap(name);
+    offlineHeads?.refresh();
+    if (isPainted(name)) { entry.marker.unbindTooltip(); return; }
     const icon = makePlayerIcon(name, { online: entry.online, followed: followedPlayer === name });
     if (entry.marker.options.icon !== icon) entry.marker.setIcon(icon); // setIcon rebuilds the element
     applyMarkerTitle(entry.marker, name);
@@ -1169,6 +1197,121 @@ function refreshPlayerMarkerAppearance(name) {
     } else if (!entry.online && entry.marker.getTooltip()) {
         entry.marker.unbindTooltip();
     }
+}
+
+let iconSize = 16; // of map icons, see showZoom
+let offlineHeads = null;
+
+/**
+ * The heads of the offline players, painted on one canvas: hundreds of separate images
+ * made the map crawl. Leaflet's canvas renderer moves and stretches it along with the map.
+ */
+const OfflineHeads = L.Canvas.extend({
+    options: { pane: 'offlineHeads', padding: 0.3 },
+
+    onAdd() {
+        L.Canvas.prototype.onAdd.call(this);
+        this._container.style.pointerEvents = 'none';
+        this.on('update', this.paint, this); // the canvas was moved or stretched, and is empty again
+        this._map.on('click', this._click, this);
+        this._map.on('mousemove', this._hover, this);
+        this.refresh();
+    },
+
+    onRemove() {
+        this._map.off('click', this._click, this);
+        this._map.off('mousemove', this._hover, this);
+        this.off('update', this.paint, this);
+        if (this._frame) cancelAnimationFrame(this._frame);
+        L.Canvas.prototype.onRemove.call(this);
+    },
+
+    names() {
+        const dimension = getCurrentDimension();
+        return Object.keys(playerMarkers).filter(name => isPainted(name) && playerMarkers[name].dimension === dimension && isShown(name));
+    },
+
+    /** Paints again, at most once per frame. */
+    refresh() {
+        this._frame ??= requestAnimationFrame(() => {
+            this._frame = null;
+            if (this._map && !this._map._animatingZoom) this._update();
+        });
+    },
+
+    /** Leaflet calls this when the canvas has to cover another part of the map. */
+    _update() {
+        this._shown = this.names();
+        this._container.style.display = this._shown.length ? '' : 'none';
+        if (this._shown.length) {
+            L.Canvas.prototype._update.call(this);
+        } else {
+            L.Renderer.prototype._update.call(this); // still has to know where it is
+            this._heads = [];
+        }
+    },
+
+    paint() {
+        if (!this._ctx || !this._bounds || !this._shown) return;
+        const ctx = this._ctx, { min, max } = this._bounds, size = Math.max(1, Math.round(iconSize));
+        this._heads = [];
+        ctx.imageSmoothingEnabled = false;
+        ctx.globalAlpha = 0.55;
+        for (const name of this._shown) {
+            const { x, y } = this._map.latLngToLayerPoint(playerMarkers[name].marker.getLatLng());
+            if (x < min.x - size || x > max.x + size || y < min.y - size || y > max.y + size) continue;
+            this._heads.push({ name, x, y });
+            const head = this._greyHead(getPlayerAvatarUrl(name));
+            if (head) ctx.drawImage(head, Math.round(x - size / 2), Math.round(y - size / 2), size, size);
+        }
+        ctx.globalAlpha = 1;
+    },
+
+    /** A grey copy of a player's head, or null until it has loaded. */
+    _greyHead(url) {
+        if (!greyHeads.has(url)) {
+            greyHeads.set(url, null);
+            loadCaptureImage(url).then(img => {
+                if (!img) return;
+                const copy = document.createElement('canvas');
+                copy.width = copy.height = 16;
+                const ctx = copy.getContext('2d');
+                ctx.imageSmoothingEnabled = false;
+                ctx.filter = 'grayscale(1)';
+                ctx.drawImage(img, 0, 0, 16, 16);
+                greyHeads.set(url, copy);
+                offlineHeads?.refresh();
+            });
+        }
+        return greyHeads.get(url);
+    },
+
+    /** The head under the pointer; the last one painted is on top. */
+    _headAt(layerPoint) {
+        const reach = Math.max(iconSize / 2, touchScreen.matches ? 14 : 4);
+        return this._heads?.findLast(({ x, y }) => Math.abs(x - layerPoint.x) <= reach && Math.abs(y - layerPoint.y) <= reach)?.name;
+    },
+
+    _click(e) {
+        const name = this._headAt(e.layerPoint);
+        if (name) selectFromMap(name);
+    },
+
+    _hover(e) {
+        const name = this._headAt(e.layerPoint) ?? '';
+        if (name === this._hovered) return;
+        this._hovered = name;
+        this._map.getContainer().title = name;
+        this._map.getContainer().style.cursor = name ? 'pointer' : mapCursor;
+    },
+});
+const greyHeads = new Map(); // address -> grey copy
+
+/** A click on a head on the map selects the player and opens their card. */
+function selectFromMap(name) {
+    focusPlayer(name, { jump: false });
+    closePlayerPopup();
+    openPlayerPopup(name);
 }
 
 let headGroups = null; // the badges of players standing close together
@@ -1231,6 +1374,9 @@ function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, 
     const inCurrentDim = dimension === getCurrentDimension();
     let entry = playerMarkers[playerName];
 
+    if (entry && entry.online === online && entry.last_seen === last_seen && entry.dimension === dimension
+        && entry.mc_x === mc_x && entry.mc_z === mc_z) return; // most players, on every poll
+
     // Update mutable metadata on existing entry
     if (entry) Object.assign(entry, { dimension, last_seen, mc_x, mc_z });
 
@@ -1255,14 +1401,14 @@ function updateOrAddPlayerMarker(playerName, dimension, mapX, mapY, mc_x, mc_z, 
 
     // Player is in the current dimension
     if (entry) {
-        if (shouldShowMarker(playerName) && !map.hasLayer(entry.marker)) entry.marker.addTo(map);
-        entry.marker.setLatLng([mapY, mapX]);
+        const at = entry.marker.getLatLng();
+        if (at.lat !== mapY || at.lng !== mapX) entry.marker.setLatLng([mapY, mapX]);
         if (entry.online !== online) setMarkerOnline(playerName, online);
     } else {
-        const marker = addPlayerMarker(makePlayerIcon(playerName, { online }), mapY, mapX, playerName);
-        if (!shouldShowMarker(playerName)) marker.remove();
+        const marker = makePlayerMarker(makePlayerIcon(playerName, { online }), mapY, mapX, playerName);
         playerMarkers[playerName] = { marker, online, mc_x, mc_z, dimension, last_seen, playerName };
     }
+    syncMarkerOnMap(playerName);
     refreshPlayerMarkerAppearance(playerName);
     updateEdgeIndicator(playerName);
     if (playerName === followedPlayer) syncCoordinateDisplayToFollowed();
@@ -1295,6 +1441,11 @@ async function updatePlayerMarkers() {
     updatePlayerPanel();
     updateAllEdgeIndicators();
     showFollowedCard();
+    const open = popupPlayer && playerMarkers[popupPlayer], place = document.querySelector('#playerPopupCoords span');
+    if (open && place.textContent !== 'Copied!') {
+        place.textContent = `${open.mc_x}, ${open.mc_z}`;
+        document.getElementById('playerPopupBlock').setAttribute('class', `block ${open.dimension}`);
+    }
     placePlayerCard();
 }
 
@@ -1322,14 +1473,16 @@ function getVisibleViewportHeight() {
     return window.visualViewport?.height ?? window.innerHeight;
 }
 
-function updateEdgeIndicator(name) {
+/**
+ * Places the head at the screen edge that points to a player who is out of view.
+ * Called for everyone on every move of the map, so it reads no sizes of its own
+ * and only moves the head with a transform: neither makes the browser lay out the page again.
+ */
+function updateEdgeIndicator(name, { W, H } = edgeArea()) {
     const entry = playerMarkers[name];
-    if (!entry) { removeEdgeIndicator(name); return; }
-    if (entry.dimension && entry.dimension !== getCurrentDimension()) { removeEdgeIndicator(name); return; }
+    if (!entry || (entry.dimension && entry.dimension !== getCurrentDimension())) { removeEdgeIndicator(name); return; }
     if (!shouldShowIndicator(name)) { edgeIndicatorEls[name]?.classList.add('hidden'); return; }
 
-    const mapEl = document.getElementById('map');
-    const W = mapEl.clientWidth, H = getVisibleViewportHeight();
     const pt = map.latLngToContainerPoint(entry.marker.getLatLng());
     const pad = 24;
     const onScreen = pt.x >= pad && pt.x <= W - pad && pt.y >= pad && pt.y <= H - pad;
@@ -1353,12 +1506,17 @@ function updateEdgeIndicator(name) {
         ex = cx + Math.sign(dx) * halfW;
         ey = cy + (absDx > 0.001 ? dy * (halfW / absDx) : 0);
     }
-    el.style.left = `${Math.round(ex - 10)}px`;
-    el.style.top = `${Math.round(ey - 10)}px`;
+    el.style.transform = `translate(${Math.round(ex - 10)}px, ${Math.round(ey - 10)}px)`;
+}
+
+function edgeArea() {
+    return { W: map.getSize().x, H: getVisibleViewportHeight() };
 }
 
 function updateAllEdgeIndicators() {
-    for (const name of Object.keys(playerMarkers)) updateEdgeIndicator(name);
+    if (!map) return;
+    const area = edgeArea();
+    for (const name of Object.keys(playerMarkers)) updateEdgeIndicator(name, area);
 }
 
 // =====================================================================
@@ -1730,7 +1888,7 @@ function initControls() {
 // The card is either opened by clicking a head (popupPlayer), or is the small
 // inventory that stays beside the followed player. Both stick to the head.
 let popupPlayer = null;
-let cardLoadedAt = 0;
+let liveInventory = null; // the connection that brings the shown player's inventory
 
 /** Keeps the card beside its player's head, scaled to the zoom. */
 function placePlayerCard(zoomTo) {
@@ -1774,7 +1932,7 @@ function showFollowedCard() {
     if (popupPlayer || !followedPlayer || !playerMarkers[followedPlayer]) return;
     const popup = document.getElementById('playerPopup');
     const same = popup.classList.contains('mini') && popup.dataset.player === followedPlayer;
-    if (same && Date.now() - cardLoadedAt < 10000) return; // refreshed every 10 seconds
+    if (same) return; // keeps itself up to date
     popup.classList.add('mini');
     if (!same) popup.classList.remove('with-items');
     popup.classList.remove('hidden');
@@ -1786,6 +1944,7 @@ function closePlayerPopup() {
     const popup = document.getElementById('playerPopup');
     popup.classList.add('hidden');
     popup.classList.remove('mini');
+    stopLiveInventory();
     if (playerPopupOutsideHandler) {
         document.removeEventListener('click', playerPopupOutsideHandler);
         playerPopupOutsideHandler = null;
@@ -1816,29 +1975,40 @@ function inventoryGrid(items) {
     return grid;
 }
 
-/** Adds the inventory and ender chest beside the popup, if the mod has sent them. */
-async function showPopupInventory(name) {
+function stopLiveInventory() {
+    liveInventory?.close();
+    liveInventory = null;
+}
+
+/** Shows the inventory and ender chest on the card, if the mod has sent them, and every change to them right away. */
+function showPopupInventory(name) {
+    const popup = document.getElementById('playerPopup');
+    if (popup.dataset.player !== name) {
+        popup.classList.remove('with-items');
+        document.getElementById('playerPopupItems').replaceChildren();
+        document.getElementById('playerPopupEnder').replaceChildren();
+    }
+    popup.dataset.player = name;
+    placePlayerCard();
+
+    stopLiveInventory();
+    const query = `server=${getCurrentServer()}&player=${encodeURIComponent(name)}`;
+    const live = liveInventory = new EventSource(`/api/inventory/live?${query}`);
+    live.onmessage = ({ data }) => { if (live === liveInventory) showSnapshot(JSON.parse(data)); };
+    live.onerror = async () => {
+        // it connects again by itself, unless the server refused: then at least show it once
+        if (live.readyState !== EventSource.CLOSED || live !== liveInventory) return;
+        try {
+            const res = await fetch(`/api/inventory?${query}`);
+            if (res.ok && live === liveInventory) showSnapshot(await res.json());
+        } catch { }
+    };
+}
+
+function showSnapshot(snapshot) {
     const popup = document.getElementById('playerPopup');
     const bag = document.getElementById('playerPopupItems');
     const ender = document.getElementById('playerPopupEnder');
-    // a refresh of the same card keeps the old items up until the new ones arrive
-    if (popup.dataset.player !== name) {
-        popup.classList.remove('with-items');
-        bag.replaceChildren();
-        ender.replaceChildren();
-    }
-    popup.dataset.player = name;
-    cardLoadedAt = Date.now();
-    placePlayerCard();
-
-    let snapshot;
-    try {
-        const res = await fetch(`/api/inventory?server=${getCurrentServer()}&player=${encodeURIComponent(name)}`);
-        if (!res.ok) return;
-        snapshot = await res.json();
-    } catch { return; }
-    if (popup.dataset.player !== name || popup.classList.contains('hidden')) return; // closed or replaced meanwhile
-
     const heading = (text, items) => {
         const node = document.createElement('div');
         node.className = 'inv-label';

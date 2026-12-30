@@ -6,8 +6,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import com.mojang.serialization.DynamicOps;
-import com.mojang.serialization.JsonOps;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -26,8 +24,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,7 +59,8 @@ public class CmapFabric implements ModInitializer {
 	private static final String API_COORDINATES = "https://cmap-project.ddns.net/api/coordinates";
 
 	private static final String API_INVENTORY = "https://cmap-project.ddns.net/api/inventory";
-	private static final int SNAPSHOT_TICKS = 600; // 30 seconds
+	private static final int SNAPSHOT_TICKS = 600; // 30 seconds, for the statistics
+	private static final int ITEMS_TICKS = 20; // items that changed are sent within a second
 	private static final int OFFLINE_TICKS = 6000; // 5 minutes
 
 	private static final String API_HOMES = "https://cmap-project.ddns.net/api/homes";
@@ -78,6 +79,9 @@ public class CmapFabric implements ModInitializer {
 	// owner id -> "player home" pairs they asked not to be warned about, kept in config/cmap-home-ignores.json
 	private JsonObject ignored = new JsonObject();
 
+	private static final List<EquipmentSlot> WORN = List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST,
+			EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.OFFHAND);
+
 	private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
 	private static final Gson GSON = new Gson();
 
@@ -85,6 +89,9 @@ public class CmapFabric implements ModInitializer {
 	private JsonArray coordinateBuffer = new JsonArray();
 	// last snapshot the server accepted, so unchanged inventories are not sent again
 	private final Map<UUID, String> lastSnapshots = new ConcurrentHashMap<>();
+	// what each player had when it was last looked at, and the items that were sent last
+	private final Map<UUID, List<ItemStack>> lastItems = new HashMap<>();
+	private final Map<UUID, String> lastSentItems = new HashMap<>();
 	// inventories on their way to the site; the server waits for them before it closes
 	private final Set<CompletableFuture<?>> sending = ConcurrentHashMap.newKeySet();
 	// also read by the thread of OfflineInventories
@@ -123,6 +130,8 @@ public class CmapFabric implements ModInitializer {
 			coordinateBuffer = new JsonArray();
 			lastSnapshots.clear();
 			online.clear();
+			lastItems.clear();
+			lastSentItems.clear();
 			lastHomes = "";
 			alerted.clear();
 			savedHomes = new JsonObject();
@@ -134,8 +143,11 @@ public class CmapFabric implements ModInitializer {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				trackPlayer(player);
 				// spread over the interval by entity id, so players are not all sent on one tick
-				if (Math.floorMod(server.getTickCount() + player.getId(), SNAPSHOT_TICKS) == 0) {
-					sendSnapshot(player);
+				int tick = server.getTickCount() + player.getId();
+				if (Math.floorMod(tick, SNAPSHOT_TICKS) == 0) {
+					sendSnapshot(player, false);
+				} else if (Math.floorMod(tick, ITEMS_TICKS) == 0 && itemsChanged(player)) {
+					sendSnapshot(player, true);
 				}
 			}
 
@@ -161,8 +173,11 @@ public class CmapFabric implements ModInitializer {
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> online.add(handler.getPlayer().getUUID()));
 		// the final state of a player who leaves
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-			sendSnapshot(handler.getPlayer());
-			online.remove(handler.getPlayer().getUUID());
+			sendSnapshot(handler.getPlayer(), false);
+			UUID uuid = handler.getPlayer().getUUID();
+			online.remove(uuid);
+			lastItems.remove(uuid);
+			lastSentItems.remove(uuid);
 		});
 
 		// everyone was just disconnected; without this the program ends before their inventories are out
@@ -191,7 +206,7 @@ public class CmapFabric implements ModInitializer {
 	private int sendAllInventories(CommandSourceStack source) {
 		MinecraftServer server = source.getServer();
 		lastSnapshots.clear();
-		server.getPlayerList().getPlayers().forEach(this::sendSnapshot);
+		server.getPlayerList().getPlayers().forEach(player -> sendSnapshot(player, false));
 		boolean started = sendOfflineInventories(server, true, line -> source.sendSystemMessage(Component.literal(line)));
 		source.sendSystemMessage(Component.literal(started ? "Sending everyone's inventory to the map..." : "Still busy with the last one, try again in a moment."));
 		return started ? 1 : 0;
@@ -480,24 +495,42 @@ public class CmapFabric implements ModInitializer {
 		}
 	}
 
-	/** Sends a player's inventory, ender chest and main statistics. */
-	private void sendSnapshot(ServerPlayer player) {
-		try {
-			DynamicOps<JsonElement> ops = player.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+	/** Whether anything in the inventory, worn or in the ender chest is different from the last look. */
+	private boolean itemsChanged(ServerPlayer player) {
+		List<ItemStack> now = new ArrayList<>(player.getInventory().getNonEquipmentItems());
+		for (EquipmentSlot slot : WORN) now.add(player.getItemBySlot(slot));
+		for (int i = 0; i < player.getEnderChestInventory().getContainerSize(); i++) {
+			now.add(player.getEnderChestInventory().getItem(i));
+		}
+		List<ItemStack> before = lastItems.get(player.getUUID());
+		boolean same = before != null && before.size() == now.size();
+		for (int i = 0; same && i < now.size(); i++) {
+			same = ItemStack.matches(before.get(i), now.get(i));
+		}
+		if (!same) lastItems.put(player.getUUID(), now.stream().map(ItemStack::copy).toList());
+		return !same;
+	}
 
+	/**
+	 * Sends a player's inventory, ender chest and main statistics.
+	 * With onlyItems, not if the site would show the same items, as when a tool only lost durability.
+	 */
+	private void sendSnapshot(ServerPlayer player, boolean onlyItems) {
+		try {
 			JsonArray inventory = new JsonArray();
 			for (ItemStack stack : player.getInventory().getNonEquipmentItems()) {
-				inventory.add(encode(stack, ops));
+				inventory.add(encode(stack));
 			}
 			JsonArray worn = new JsonArray();
-			for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST,
-					EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.OFFHAND}) {
-				worn.add(encode(player.getItemBySlot(slot), ops));
+			for (EquipmentSlot slot : WORN) {
+				worn.add(encode(player.getItemBySlot(slot)));
 			}
 			JsonArray ender = new JsonArray();
 			for (int i = 0; i < player.getEnderChestInventory().getContainerSize(); i++) {
-				ender.add(encode(player.getEnderChestInventory().getItem(i), ops));
+				ender.add(encode(player.getEnderChestInventory().getItem(i)));
 			}
+			String items = inventory + "|" + worn + "|" + ender;
+			if (items.equals(lastSentItems.put(player.getUUID(), items)) && onlyItems) return;
 
 			long mined = 0;
 			for (Block block : BuiltInRegistries.BLOCK) {
@@ -549,11 +582,26 @@ public class CmapFabric implements ModInitializer {
 		}
 	}
 
-	private static JsonElement encode(ItemStack stack, DynamicOps<JsonElement> ops) {
+	/** What the site shows of an item: which one, how many, and its enchantments. */
+	private static JsonElement encode(ItemStack stack) {
 		if (stack.isEmpty()) {
 			return JsonNull.INSTANCE;
 		}
-		return ItemStack.CODEC.encodeStart(ops, stack).result().orElse(JsonNull.INSTANCE);
+		JsonObject item = new JsonObject();
+		item.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		item.addProperty("count", stack.getCount());
+		JsonObject components = new JsonObject();
+		addEnchantments(components, "minecraft:enchantments", stack.get(DataComponents.ENCHANTMENTS));
+		addEnchantments(components, "minecraft:stored_enchantments", stack.get(DataComponents.STORED_ENCHANTMENTS));
+		if (!components.isEmpty()) item.add("components", components);
+		return item;
+	}
+
+	private static void addEnchantments(JsonObject components, String key, ItemEnchantments enchantments) {
+		if (enchantments == null || enchantments.isEmpty()) return;
+		JsonObject levels = new JsonObject();
+		for (var enchantment : enchantments.entrySet()) levels.addProperty(enchantment.getKey().getRegisteredName(), enchantment.getIntValue());
+		components.add(key, levels);
 	}
 
 	private void trackPlayer(ServerPlayer player) {

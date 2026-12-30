@@ -1,9 +1,10 @@
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+import asyncio
 import hashlib
 import hmac
 import inventory
@@ -439,6 +440,10 @@ async def receive_coordinates(request: Request):
     return {"status": "success"}
 
 
+# (server, player) -> a queue for each open card, which gets every new inventory of that player
+watchers = {}
+
+
 @app.post("/api/inventory")
 async def receive_inventory(request: Request):
     body = await request.body()
@@ -450,7 +455,40 @@ async def receive_inventory(request: Request):
         raise HTTPException(status_code=400, detail="Not JSON")
     if not isinstance(data, dict) or clean_name(data.get("server")) in ARCHIVES or not inventory.save(data):
         raise HTTPException(status_code=400, detail="Not accepted")
+    server, player = clean_name(data.get("server")), data["player_name"]
+    for queue in watchers.get((server, player), ()):
+        queue.put_nowait(inventory.load(server, player))
     return {"status": "success"}
+
+
+@app.get("/api/inventory/live")
+async def live_inventory(request: Request, player: str, server: str = DEFAULT):
+    """A player's inventory now, and again each time the mod sends a new one (server-sent events)."""
+    check_view(request, server)
+    server = clean_name(server)
+    if not inventory.path_of(server, player):
+        raise HTTPException(status_code=404, detail="No such player")
+
+    async def events():
+        queue = asyncio.Queue()
+        watchers.setdefault((server, player), set()).add(queue)
+        try:
+            snapshot = inventory.load(server, player)
+            end = time.monotonic() + 600  # the browser connects again by itself
+            while time.monotonic() < end:
+                yield f"data: {json.dumps(snapshot)}\n\n" if snapshot else ": nothing new\n\n"
+                try:
+                    snapshot = await asyncio.wait_for(queue.get(), 20)
+                except asyncio.TimeoutError:
+                    snapshot = None  # the line above keeps the connection open
+        finally:
+            watchers[(server, player)].discard(queue)
+            if not watchers[(server, player)]:
+                del watchers[(server, player)]
+
+    # "identity": compressing would hold events back
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "Content-Encoding": "identity"})
 
 
 @app.get("/api/inventory")
@@ -580,4 +618,5 @@ def favicon():
 
 if __name__ == "__main__":
     # Only reachable from this machine; Caddy is the public front (see setup.sh)
-    uvicorn.run(app, host="127.0.0.1", port=5000)
+    # Open cards keep a connection, which a restart would otherwise wait for
+    uvicorn.run(app, host="127.0.0.1", port=5000, timeout_graceful_shutdown=2)
