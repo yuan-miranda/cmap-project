@@ -20,6 +20,15 @@ const GRID_LABELS = {
 };
 const CHUNK_SIZE = 16;
 
+// The mouse cursor over the map: CSS cursor -> name in the menu
+const CURSOR_LABELS = {
+    'crosshair': 'Crosshair',
+    'default': 'Arrow',
+    'pointer': 'Hand',
+    'grab': 'Grab',
+    'cell': 'Plus',
+};
+
 const PLAYER_VISIBILITY_MODES = ['all', 'followed-only', 'indicator-only', 'marker-only', 'none'];
 const PLAYER_VISIBILITY_LABELS = {
     'all': 'All',
@@ -39,6 +48,9 @@ let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
 let gridMode = localStorage.getItem('gridMode') || (localStorage.getItem('tileOutlinesEnabled') === 'true' ? 'grid' : 'outline');
 let worldView = localStorage.getItem('mapView') === 'world'; // top-down world instead of trails
+let mapCursor = localStorage.getItem('mapCursor');
+if (!(mapCursor in CURSOR_LABELS)) mapCursor = 'crosshair';
+document.body.classList.toggle('dark', localStorage.getItem('theme') === 'dark'); // before anything is drawn
 let playerVisibility = localStorage.getItem('playerVisibility') || 'all';
 let followedPlayer = localStorage.getItem('followedPlayer') || null; // the selected player
 let cameraFocus = localStorage.getItem('cameraFocus') === 'true'; // the map stays on them
@@ -611,7 +623,7 @@ async function readChunkMask(url) {
 
 /** Lines around the chunks that have something on them. */
 const ChunkGridLayer = L.GridLayer.extend({
-    options: { tileSize: TILE_SIZE, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25 },
+    options: { tileSize: TILE_SIZE, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25, className: 'chunk-lines' },
     createTile(coords) {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = TILE_SIZE;
@@ -736,12 +748,16 @@ function applyTileOutlineState() {
 
     tileGridLayer?.remove();
     tileGridKeys = state;
-    tileGridLayer = L.polyline(lines, { interactive: false, color: '#000', opacity: 0.25, weight: 1 }).addTo(map);
+    tileGridLayer = L.polyline(lines, { interactive: false, color: '#000', opacity: 0.25, weight: 1, className: 'tile-lines' }).addTo(map);
+}
+
+/** The option after this one, back to the first after the last. */
+function nextOption(options, current) {
+    return options[(options.indexOf(current) + 1) % options.length];
 }
 
 function cycleGridMode() {
-    const modes = Object.keys(GRID_LABELS);
-    gridMode = modes[(modes.indexOf(gridMode) + 1) % modes.length];
+    gridMode = nextOption(Object.keys(GRID_LABELS), gridMode);
     localStorage.setItem('gridMode', gridMode);
     applyTileOutlineState();
 }
@@ -858,8 +874,7 @@ function applyPlayerVisibility() {
 }
 
 function cyclePlayerVisibility() {
-    const idx = PLAYER_VISIBILITY_MODES.indexOf(playerVisibility);
-    playerVisibility = PLAYER_VISIBILITY_MODES[(idx + 1) % PLAYER_VISIBILITY_MODES.length];
+    playerVisibility = nextOption(PLAYER_VISIBILITY_MODES, playerVisibility);
     localStorage.setItem('playerVisibility', playerVisibility);
     applyPlayerVisibility();
 }
@@ -1351,12 +1366,28 @@ function closeContextMenuOutside(e) {
     if (!document.getElementById('contextMenu').contains(e.target)) closeContextMenu();
 }
 
+function cycleCursor() {
+    mapCursor = nextOption(Object.keys(CURSOR_LABELS), mapCursor);
+    localStorage.setItem('mapCursor', mapCursor);
+    document.getElementById('map').style.cursor = mapCursor;
+}
+
+function toggleTheme() {
+    localStorage.setItem('theme', document.body.classList.toggle('dark') ? 'dark' : 'light');
+}
+
 /** Writes the current state beside each toggle. */
 function refreshContextToggles() {
     const set = (id, text) => { document.getElementById(id).querySelector('.ctx-value').textContent = text; };
-    set('toggleTileOutlinesBtn', GRID_LABELS[gridMode]);
+    // more than two options: also which one it is, like "Grid (2/4)"
+    const setOption = (id, labels, options, current) => set(id, `${labels[current]} (${options.indexOf(current) + 1}/${options.length})`);
+    setOption('toggleTileOutlinesBtn', GRID_LABELS, Object.keys(GRID_LABELS), gridMode);
+    setOption('cursorBtn', CURSOR_LABELS, Object.keys(CURSOR_LABELS), mapCursor);
+    const dark = document.body.classList.contains('dark');
+    set('themeBtn', dark ? 'Dark' : 'Light');
+    document.getElementById('solidTrailsLabel').textContent = dark ? 'Solid White' : 'Solid Black';
     set('solidTrailsBtn', document.body.classList.contains('solid-trails') ? 'On' : 'Off');
-    set('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS[playerVisibility]);
+    setOption('playerVisibilityBtn', PLAYER_VISIBILITY_LABELS, PLAYER_VISIBILITY_MODES, playerVisibility);
     set('toggleHomesBtn', homesShown ? 'On' : 'Off');
     document.getElementById('focusedHomesBtn').style.display = homesShown ? '' : 'none';
     set('focusPlayerBtn', cameraFocus ? 'On' : 'Off');
@@ -1424,6 +1455,8 @@ function createMapContextMenu(e) {
     document.getElementById('githubBtn').onclick = () => { window.open('https://github.com/yuan-miranda/cmap/', '_blank', 'noopener'); close(); };
     document.getElementById('centerBtn').onclick = () => { centerToOrigin(); close(); };
     document.getElementById('toggleTileOutlinesBtn').onclick = () => { cycleGridMode(); refreshContextToggles(); };
+    document.getElementById('cursorBtn').onclick = () => { cycleCursor(); refreshContextToggles(); };
+    document.getElementById('themeBtn').onclick = () => { toggleTheme(); refreshContextToggles(); };
     document.getElementById('playerVisibilityBtn').onclick = () => { cyclePlayerVisibility(); refreshContextToggles(); };
     refreshContextToggles();
 
@@ -1503,8 +1536,9 @@ function stopInterval() {
 
 function initEventListeners() {
     const mapEl = document.getElementById('map');
+    mapEl.style.cursor = mapCursor;
     mapEl.addEventListener('mousedown', e => { if (e.button === 0) { mapEl.style.cursor = 'grabbing'; stopInterval(); } });
-    mapEl.addEventListener('mouseup', e => { if (e.button === 0) { mapEl.style.cursor = 'crosshair'; startInterval(); } });
+    mapEl.addEventListener('mouseup', e => { if (e.button === 0) { mapEl.style.cursor = mapCursor; startInterval(); } });
     mapEl.addEventListener('contextmenu', createMapContextMenu);
 
     document.addEventListener('keydown', e => {
