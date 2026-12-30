@@ -5,6 +5,7 @@
 const TILE_SIZE = 512;
 const MIN_ZOOM = -10; // each step below 0 halves the scale
 const MAX_ZOOM = 6;
+const ZOOM_STEP = 0.1; // the zoom always comes to rest on a multiple of this
 const RESOLUTION = 131072; // only sets where 0, 0 sits in Leaflet's coordinates; not a map limit
 const CENTER = Object.freeze({ x: RESOLUTION / 2, y: -RESOLUTION / 2 });
 const OFFLINE_THRESHOLD_S = 60;
@@ -461,12 +462,33 @@ function showTile(img) {
     img.style.display = 'block';
     img.src = url;
 }
-const HeatmapTileLayer = L.GridLayer.extend({
+// Between two zoom levels Leaflet stretches the nearest one. This always takes the more detailed of the
+// two and shrinks it, which stays sharp. Otherwise the same as Leaflet's own _setView.
+const SharpGridLayer = L.GridLayer.extend({
+    _setView(center, zoom, noPrune, noUpdate) {
+        let tileZoom = Math.ceil(zoom - 1e-6);
+        const { minZoom, maxZoom } = this.options;
+        tileZoom = tileZoom > maxZoom || tileZoom < minZoom ? undefined : this._clampZoom(tileZoom);
+        const tileZoomChanged = this.options.updateWhenZooming && tileZoom !== this._tileZoom;
+        if (!noUpdate || tileZoomChanged) {
+            this._tileZoom = tileZoom;
+            this._abortLoading?.();
+            this._updateLevels();
+            this._resetGrid();
+            if (tileZoom !== undefined) this._update(center);
+            if (!noPrune) this._pruneTiles();
+            this._noPrune = !!noPrune; // keeps the old tiles until the zoom ends
+        }
+        this._setZoomTransforms(center, zoom);
+    },
+});
+
+const HeatmapTileLayer = SharpGridLayer.extend({
     options: {
         tileSize: TILE_SIZE,
         dimension: 'overworld',
         className: 'heatmap-grid',
-        minZoom: 0, // below this the overview overlays take over
+        minZoom: -0.99, // from -1 the overview layer takes over
         minNativeZoom: 0,
         maxNativeZoom: 0,
     },
@@ -549,7 +571,7 @@ function paintOverview(canvas, dimension) {
     runShrinkQueue();
 }
 
-const OverviewLayer = L.GridLayer.extend({
+const OverviewLayer = SharpGridLayer.extend({
     options: { tileSize: TILE_SIZE, dimension: 'overworld', minZoom: MIN_ZOOM, maxZoom: -1 },
     createTile(coords) {
         const canvas = document.createElement('canvas');
@@ -623,11 +645,10 @@ async function readChunkMask(url) {
 }
 
 /** Lines around the chunks that have something on them. */
-const ChunkGridLayer = L.GridLayer.extend({
+const ChunkGridLayer = SharpGridLayer.extend({
     options: { tileSize: TILE_SIZE, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, zIndex: 10, opacity: 0.25, className: 'chunk-lines' },
     createTile(coords) {
         const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = TILE_SIZE;
         canvas.coords = coords;
         this.drawLines(canvas);
         return canvas;
@@ -637,15 +658,19 @@ const ChunkGridLayer = L.GridLayer.extend({
     },
     drawLines(canvas) {
         const { x, y, z } = canvas.coords;
+        // drawn at the size it has on the screen, so the lines are not blurred by shrinking
+        const ratio = map.getZoomScale(map.getZoom(), z) * (window.devicePixelRatio || 1);
+        const canvasSize = canvas.width = canvas.height = Math.round(TILE_SIZE * ratio); // this also clears it
+        const thick = Math.max(1, Math.round(window.devicePixelRatio || 1));
         const context = canvas.getContext('2d');
-        context.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
         const boxes = gridMode === 'chunk-grid';
         const root = `${getServerPrefix()}${getCurrentDimension()}/tile_`;
-        const size = CHUNK_SIZE * 2 ** z; // screen pixels per chunk
-        // the canvas's corner, in screen pixels from 0, 0 of the world
-        const left = x * TILE_SIZE - CENTER.x * 2 ** z, top = y * TILE_SIZE + CENTER.y * 2 ** z;
-        const firstX = Math.floor(left / size), lastX = Math.ceil((left + TILE_SIZE) / size) - 1;
-        const firstZ = Math.floor(top / size), lastZ = Math.ceil((top + TILE_SIZE) / size) - 1;
+        const size = CHUNK_SIZE * 2 ** z * canvasSize / TILE_SIZE; // canvas pixels per chunk
+        // the canvas's corner and size in chunks
+        const perCanvas = TILE_SIZE / CHUNK_SIZE / 2 ** z;
+        const left = x * perCanvas - CENTER.x / CHUNK_SIZE, top = y * perCanvas + CENTER.y / CHUNK_SIZE;
+        const firstX = Math.floor(left), lastX = Math.ceil(left + perCanvas) - 1;
+        const firstZ = Math.floor(top), lastZ = Math.ceil(top + perCanvas) - 1;
         const tileOf = (chunk) => Math.floor(chunk / CHUNKS_PER_TILE);
 
         const masks = new Map();
@@ -657,10 +682,11 @@ const ChunkGridLayer = L.GridLayer.extend({
         const cell = (mask, chunkX, chunkZ) => mask ? mask[(chunkZ & 31) * CHUNKS_PER_TILE + (chunkX & 31)] : 0;
 
         // a chunk of 1 pixel or less: mark the pixels that have a line in them, all at once
-        const image = size <= 1 ? context.createImageData(TILE_SIZE, TILE_SIZE) : null;
+        const image = size <= 1 ? context.createImageData(canvasSize, canvasSize) : null;
         const pixels = image && new Uint32Array(image.data.buffer);
+        const pixel = (chunks) => Math.floor(chunks * size + 1e-6); // whole pixels keep the lines sharp
         const line = (px, pz, width, height) => {
-            if (pixels) pixels[Math.floor(pz) * TILE_SIZE + Math.floor(px)] = 0xff000000;
+            if (pixels) pixels[pz * canvasSize + px] = 0xff000000;
             else context.fillRect(px, pz, width, height);
         };
 
@@ -695,9 +721,9 @@ const ChunkGridLayer = L.GridLayer.extend({
                         const own = cell(here, cx, cz);
                         const before = cx === startX ? cell(west, cx - 1, cz) : cell(here, cx - 1, cz);
                         const above = cz === startZ ? cell(north, cx, cz - 1) : cell(here, cx, cz - 1);
-                        const px = cx * size - left, pz = cz * size - top;
-                        if (boxes ? own || before : own !== before) line(px, pz, 1, size);
-                        if (boxes ? own || above : own !== above) line(px, pz, size, 1);
+                        const px = pixel(cx - left), pz = pixel(cz - top);
+                        if (boxes ? own || before : own !== before) line(px, pz, thick, pixel(cz + 1 - top) - pz + thick);
+                        if (boxes ? own || above : own !== above) line(px, pz, pixel(cx + 1 - left) - px + thick, thick);
                     }
                 }
             }
@@ -772,6 +798,65 @@ function cycleGridMode() {
 // MAP SETUP & COORDINATES
 // =====================================================================
 
+// Glides to the new zoom level around the mouse. A single notch of the wheel is one step (0.1);
+// the faster it is turned, the more each notch counts.
+let wheelZoom = null;
+
+function zoomWithWheel(e) {
+    e.preventDefault();
+    const now = performance.now();
+    if (!wheelZoom) {
+        map.stop();
+        wheelZoom = { map, goal: map.getZoom(), from: map.getZoom(), last: 0, frameAt: now };
+        map._moveStart(true, false);
+        wheelZoom.frame = requestAnimationFrame(glideZoom);
+    }
+    const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1);
+    const pause = now - Math.max(wheelZoom.last, lastWheelAt);
+    const speed = 0.1 + 0.4 * Math.max(0, Math.min(1, (250 - pause) / 200)); // zoom levels per notch
+    wheelZoom.last = lastWheelAt = now;
+    wheelZoom.goal = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, wheelZoom.goal - Math.max(-1, Math.min(1, pixels / 100)) * speed));
+    wheelZoom.mouse = map.mouseEventToContainerPoint(e);
+    wheelZoom.anchor = map.containerPointToLatLng(wheelZoom.mouse); // stays under the mouse
+}
+let lastWheelAt = 0;
+
+/** Where the glide comes to rest: the nearest step, but never back where it started. */
+function wheelRest({ goal, from }) {
+    let rest = Math.round(goal / ZOOM_STEP);
+    const start = Math.round(from / ZOOM_STEP);
+    if (rest === start) rest += Math.sign(goal - from);
+    return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(rest) / Math.round(1 / ZOOM_STEP)));
+}
+
+function moveWheelZoom(zoom) {
+    const offset = wheelZoom.mouse.subtract(map.getSize().divideBy(2));
+    const center = map.unproject(map.project(wheelZoom.anchor, zoom).subtract(offset), zoom);
+    map._move(center, zoom, { pinch: true }); // as when pinching: tiles in between are only stretched
+}
+
+function glideZoom(now) {
+    if (!wheelZoom) return;
+    if (wheelZoom.map !== map) { wheelZoom = null; return; } // the map was rebuilt
+    const rest = wheelRest(wheelZoom), current = map.getZoom();
+    const share = 1 - Math.exp(-Math.max(0, now - wheelZoom.frameAt) / 60);
+    wheelZoom.frameAt = now;
+    if (Math.abs(rest - current) < 0.004) { endWheelZoom(); return; }
+    moveWheelZoom(current + (rest - current) * share);
+    wheelZoom.frame = requestAnimationFrame(glideZoom);
+}
+
+function endWheelZoom() {
+    if (!wheelZoom) return;
+    cancelAnimationFrame(wheelZoom.frame);
+    if (wheelZoom.map === map) {
+        moveWheelZoom(wheelRest(wheelZoom));
+        wheelZoom = null;
+        map._moveEnd(true);
+    }
+    wheelZoom = null;
+}
+
 function createMapInstance() {
     const savedLat = parseFloat(localStorage.getItem('mapLat')) || CENTER.y;
     const savedLng = parseFloat(localStorage.getItem('mapLng')) || CENTER.x;
@@ -780,7 +865,8 @@ function createMapInstance() {
     map = L.map('map', {
         crs: L.CRS.Simple,
         minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
-        zoomSnap: 1, zoomDelta: 1,
+        zoomSnap: ZOOM_STEP, zoomDelta: 1,
+        scrollWheelZoom: false, // see zoomWithWheel
         zoomControl: false,
         attributionControl: false,
     }).setView([savedLat, savedLng], savedZoom);
@@ -798,11 +884,15 @@ function createMapInstance() {
     // glide along with the head while Leaflet animates a zoom
     map.on('zoomanim', ({ center, zoom }) => placePlayerCard({ center, zoom }));
     const showZoom = () => {
-        document.getElementById('zoomDisplay').textContent = map.getZoom();
+        document.getElementById('zoomDisplay').textContent = (Math.round(map.getZoom() * 10) / 10 || 0).toFixed(1); // || 0: no "-0.0"
+        document.body.classList.toggle('zoomed-out', map.getZoom() < 0);
         // Map icons are 16px, and 2px smaller for each level below 0 down to 4px, so they don't hide the trails
         document.documentElement.style.setProperty('--icon-size', `${Math.max(4, 16 + 2 * Math.min(map.getZoom(), 0))}px`);
     };
-    map.on('zoomend', showZoom);
+    map.on('zoom zoomend', showZoom);
+    map.on('zoomend', () => chunkGridLayer?.redrawLines());
+    map.getContainer().addEventListener('wheel', zoomWithWheel, { passive: false });
+    map.on('mousedown unload', endWheelZoom);
     showZoom();
 }
 
