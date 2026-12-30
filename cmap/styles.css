@@ -72,7 +72,6 @@ body {
 }
 
 #serverName,
-#mapView,
 #dimensionType {
     font-size: 12px;
     font-weight: 700;
@@ -90,7 +89,6 @@ body {
 }
 
 #serverName option,
-#mapView option,
 #dimensionType option {
     font-weight: normal;
     color: #fff;
@@ -98,7 +96,6 @@ body {
 }
 
 #serverName:focus,
-#mapView:focus,
 #dimensionType:focus {
     outline: 1px solid rgba(255, 255, 255, 0.35);
     outline-offset: 1px;
@@ -454,8 +451,8 @@ img {
 .delete-status:empty { display: none; }
 
 /* Solid Black: drawn pixels turn black whatever their shade; empty ones stay transparent */
-.solid-trails:not(.world-view) img[data-tile],
-.solid-trails:not(.world-view) canvas.overview-tile {
+.solid-trails img[data-tile],
+.solid-trails canvas.overview-tile {
     filter: brightness(0);
 }
 
@@ -525,15 +522,13 @@ img {
 .player-popup.with-items { width: max-content; }
 .home-pin, .home-pin span { cursor: pointer !important; }
 
-.world-view #solidTrailsBtn { display: none; }
-
-/* Dark theme: the panels are dark already, so only the map changes. The World view keeps its colors. */
+/* Dark theme: the panels are dark already, so only the map changes. */
 .dark,
 .dark #map { background-color: #121212; }
-.dark:not(.world-view) img[data-tile],
-.dark:not(.world-view) canvas.overview-tile { filter: invert(0.85) brightness(1.15); }
-.dark.solid-trails:not(.world-view) img[data-tile],
-.dark.solid-trails:not(.world-view) canvas.overview-tile { filter: brightness(0) invert(1); }
+.dark img[data-tile],
+.dark canvas.overview-tile { filter: invert(0.85) brightness(1.15); }
+.dark.solid-trails img[data-tile],
+.dark.solid-trails canvas.overview-tile { filter: brightness(0) invert(1); }
 .dark .chunk-lines { filter: invert(1); }
 .dark .tile-lines { stroke: #fff; }
 

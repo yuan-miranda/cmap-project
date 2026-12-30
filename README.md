@@ -9,8 +9,6 @@ A live web map of where players have been on a Minecraft server.
 3. `cmap/runner.py` runs `cmap/update_map.py` every 2 seconds, and pushes the tiles to your tiles repo once a minute as a backup.
 4. The web page loads tiles straight from your server.
 
-The page has two views: **Trails** (where players walked) and **World** (the blocks from above). For World, the mod sends the top blocks of the loaded chunks around players, and looks at each again every minute. To draw everything explored earlier, run `/cmap scan` once as an operator; it reads the saved chunks in the background and carries on after a restart. `/cmap scan status` shows its progress and `/cmap scan pause` stops it. The images are in `cmap/world/` and are not backed up to GitHub.
-
 ## Server setup (Ubuntu)
 
 Create a **public** GitHub repo for the tiles, then run as root:

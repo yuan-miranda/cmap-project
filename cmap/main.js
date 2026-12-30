@@ -49,7 +49,6 @@ let intervalId = null;
 let tileVersions = new Map(); // tile path -> version, for tiles that exist
 let pendingFollowDimensionSwitch = false;
 let gridMode = localStorage.getItem('gridMode') || (localStorage.getItem('tileOutlinesEnabled') === 'true' ? 'grid' : 'outline');
-let worldView = localStorage.getItem('mapView') === 'world'; // top-down world instead of trails
 let mapCursor = localStorage.getItem('mapCursor');
 if (!(mapCursor in CURSOR_LABELS)) mapCursor = 'crosshair';
 document.body.classList.toggle('dark', localStorage.getItem('theme') === 'dark'); // before anything is drawn
@@ -432,20 +431,19 @@ function tileKey(dimension, x, z) {
 }
 
 function tileUrl(key) {
-    const path = worldView ? `/world/${getCurrentServer()}/${key.slice(getServerPrefix().length)}` : `/tiles/${key}`;
-    return `${path}?v=${tileVersions.get(key)}`;
+    return `/tiles/${key}?v=${tileVersions.get(key)}`;
 }
 
 /** Asks which tiles exist and redraws only the ones that changed. */
 async function refreshTiles() {
-    const server = getCurrentServer(), dimension = getCurrentDimension(), world = worldView;
+    const server = getCurrentServer(), dimension = getCurrentDimension();
     let tiles;
     try {
-        const res = await fetch(`/api/${world ? 'world' : 'tiles'}/${dimension}?server=${server}`);
+        const res = await fetch(`/api/tiles/${dimension}?server=${server}`);
         if (!res.ok) return;
         tiles = await res.json();
     } catch { return; }
-    if (server !== getCurrentServer() || dimension !== getCurrentDimension() || world !== worldView) return;
+    if (server !== getCurrentServer() || dimension !== getCurrentDimension()) return;
 
     tileVersions = new Map(tiles.map(([x, z, version]) => [tileKey(dimension, x, z), version]));
     map?.getPane('tilePane')?.querySelectorAll('img[data-tile]').forEach(showTile);
@@ -1727,24 +1725,6 @@ function screenshotArea() {
     overlay.classList.remove('hidden');
 }
 
-/** Switches between the players' trails and the top-down world. */
-function initViewSelector() {
-    const select = document.getElementById('mapView');
-    const apply = () => {
-        worldView = select.value === 'world';
-        document.body.classList.toggle('world-view', worldView);
-    };
-    select.value = worldView ? 'world' : 'trails';
-    apply();
-    select.addEventListener('change', async () => {
-        apply();
-        localStorage.setItem('mapView', select.value);
-        tileVersions = new Map(); // the two views have different tiles
-        addTileLayer(getCurrentDimension());
-        await refreshTiles();
-    });
-}
-
 // =====================================================================
 // DIMENSION SELECTOR & POLLING
 // =====================================================================
@@ -1833,7 +1813,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     await initServerSelector();
     document.body.classList.toggle('solid-trails', localStorage.getItem('solidTrails') === 'true');
     initEventListeners();
-    initViewSelector();
     initDimensionSelector(); // triggers first map load + player fetch
     applyTileOutlineState();
     applyPlayerVisibility();

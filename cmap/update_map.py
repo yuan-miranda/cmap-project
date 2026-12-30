@@ -7,7 +7,6 @@ import inventory
 import subprocess
 import json
 import time
-import world
 from PIL import Image
 from servers import DEFAULT, clean_name, prefix
 
@@ -122,7 +121,6 @@ def process_deletions(conn):
     for server in map(clean_name, servers):
         delete_map(server)
         inventory.delete(server)
-        world.delete(server)
         with conn:
             # drop positions not drawn yet, so they do not bring the map back
             conn.execute("DELETE FROM coordinates WHERE server = ?", (server,))

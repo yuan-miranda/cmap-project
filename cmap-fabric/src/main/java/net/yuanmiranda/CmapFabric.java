@@ -74,8 +74,6 @@ public class CmapFabric implements ModInitializer {
 
 	private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
 	private static final Gson GSON = new Gson();
-	private final WorldScanner worldScanner = new WorldScanner(HTTP_CLIENT);
-	private final WorldBackfill worldBackfill = new WorldBackfill(HTTP_CLIENT, worldScanner);
 
 	private final Map<UUID, Coordinates> lastKnownPlayerCoordinates = new HashMap<>();
 	private JsonArray coordinateBuffer = new JsonArray();
@@ -114,16 +112,12 @@ public class CmapFabric implements ModInitializer {
 			lastKnownPlayerCoordinates.clear();
 			coordinateBuffer = new JsonArray();
 			lastSnapshots.clear();
-			worldScanner.reset();
 			lastHomes = "";
 			alerted.clear();
 			savedHomes = new JsonObject();
 			savedHomesModified = 0;
 			LOGGER.info("[CmapFabric] Tracking as server '{}'.", serverName);
 		});
-
-		ServerLifecycleEvents.SERVER_STARTED.register(server -> worldBackfill.resume(server, serverName));
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> worldBackfill.halt());
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -133,8 +127,6 @@ public class CmapFabric implements ModInitializer {
 					sendSnapshot(player);
 				}
 			}
-
-			worldScanner.tick(server, serverName);
 
 			if (server.getTickCount() % 20 == 0) {
 				warnHomeOwners(server);
@@ -270,14 +262,6 @@ public class CmapFabric implements ModInitializer {
 
 	/** /home ignore|unignore <player> <home>, and /home ignored. Joins the /home of Simple TPA. The chat buttons run these. */
 	private void registerCommands() {
-		// /cmap scan [pause|status], for operators
-		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
-			dispatcher.register(Commands.literal("cmap").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
-				.then(Commands.literal("scan")
-					.executes(c -> worldBackfill.startCommand(c.getSource(), serverName))
-					.then(Commands.literal("pause").executes(c -> worldBackfill.pauseCommand(c.getSource(), serverName)))
-					.then(Commands.literal("status").executes(c -> worldBackfill.statusCommand(c.getSource()))))));
-
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
 			dispatcher.register(Commands.literal("home")
 				.then(Commands.literal("ignore").then(Commands.argument("player", StringArgumentType.word())
