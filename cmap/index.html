@@ -196,6 +196,25 @@
         </form>
     </dialog>
 
+    <!-- covers the map of a locked world -->
+    <div class="lock-screen hidden" id="lockScreen">
+        <svg class="lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+        <p>This world is locked</p>
+        <button type="button" id="lockOpenBtn">Unlock</button>
+    </div>
+
+    <dialog class="delete-dialog" id="unlockDialog">
+        <form id="unlockForm">
+            <p>Enter the password to view <b id="unlockName"></b>.</p>
+            <input type="password" id="unlockPassword" placeholder="Password" autocomplete="off" required>
+            <p class="delete-status" id="unlockStatus"></p>
+            <div class="delete-actions">
+                <button type="button" id="unlockCancel">Cancel</button>
+                <button type="submit">Unlock</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog class="delete-dialog" id="deleteDialog">
         <form id="deleteForm">
             <p>Delete the map of <b id="deleteName"></b>? All dimensions are removed. This cannot be undone.</p>

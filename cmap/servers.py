@@ -5,6 +5,8 @@ DEFAULT = "default"
 RESERVED = {"overworld", "nether", "the_end", "logs"}
 # Finished maps, kept read-only in archives/<name>/ (setup.sh downloads them)
 ARCHIVES = {"stier-v1"}
+# Maps that only open with a password (see "Lock a map" in the README)
+LOCKED = {"fabric_26_3_4193739"}
 
 
 def clean_name(name):

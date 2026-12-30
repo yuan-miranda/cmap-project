@@ -1,9 +1,10 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+import hashlib
 import hmac
 import inventory
 import sqlite3
@@ -12,10 +13,11 @@ import json
 import os
 import re
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 import uvicorn
-from servers import ARCHIVES, DEFAULT, clean_name, prefix
+from servers import ARCHIVES, DEFAULT, LOCKED, clean_name, prefix
 
 app = FastAPI()
 app.add_middleware(GZipMiddleware, minimum_size=2000)
@@ -103,11 +105,79 @@ conn.execute("PRAGMA journal_mode=WAL;")
 conn.close()
 
 
+# Passwords. Put your own in /etc/cmap-secret; the default is public. It deletes things and opens locked maps.
+SECRET_FILE = "/etc/cmap-secret"
+# Optional: a second one that only opens locked maps, to share with people who should not delete anything
+VIEW_SECRET_FILE = "/etc/cmap-view-secret"
+VIEW_COOKIE = "cmap_view"
+VIEW_DAYS = 30
+password_checks = threading.Semaphore(3)
+
+
+def read_password(path):
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            return file.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def same(given, password):
+    return hmac.compare_digest(str(given).encode(), password.encode())
+
+
+def refuse_password():
+    time.sleep(1)  # slows down guessing
+    raise HTTPException(status_code=403, detail="Wrong password")
+
+
+def check_password(body, *also):
+    """Stops the request unless it has the password, or one of the others given here."""
+    if not password_checks.acquire(blocking=False):  # so many guesses at once do not help, or keep the site busy
+        raise HTTPException(status_code=429, detail="Too many tries, wait a moment")
+    try:
+        accepted = [read_password(SECRET_FILE) or "qqqq", *filter(None, also)]
+        if not any([same(body.get("password", ""), password) for password in accepted]):
+            refuse_password()
+    finally:
+        password_checks.release()
+
+
+def view_token(server):
+    """What a browser keeps once a map is unlocked. Changing either password makes old ones useless."""
+    key = hashlib.sha256(f"{read_password(SECRET_FILE)}\n{read_password(VIEW_SECRET_FILE)}".encode()).digest()
+    return hmac.new(key, f"view {server}".encode(), hashlib.sha256).hexdigest()
+
+
+def check_view(request, *servers):
+    """Stops the request if one of these maps is locked and this browser has not unlocked it."""
+    for server in map(clean_name, servers):
+        if server not in LOCKED:
+            continue
+        # without a password of its own, a locked map stays shut: everyone knows the default one
+        if not read_password(SECRET_FILE) or not same(request.cookies.get(f"{VIEW_COOKIE}_{server}", ""), view_token(server)):
+            raise HTTPException(status_code=401, detail="This map is locked", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/unlock")
+def unlock(body: dict, request: Request, response: Response):
+    server = clean_name(body.get("server"))
+    if server not in LOCKED:
+        return {"status": "open"}
+    if not read_password(SECRET_FILE):
+        raise HTTPException(status_code=409, detail="No password has been set on the server yet")
+    check_password(body, read_password(VIEW_SECRET_FILE))
+    response.set_cookie(f"{VIEW_COOKIE}_{server}", view_token(server), max_age=VIEW_DAYS * 86400, httponly=True, samesite="lax",
+                        secure=request.headers.get("x-forwarded-proto") == "https")
+    return {"status": "open"}
+
+
 @app.get("/api/tiles/{dimension}")
-def list_tiles(dimension: str, server: str = DEFAULT):
+def list_tiles(request: Request, dimension: str, server: str = DEFAULT):
     """[x, z, version] of every tile. The version changes whenever the tile is redrawn."""
     if dimension not in ("overworld", "nether", "the_end"):
         raise HTTPException(status_code=404, detail="Unknown dimension")
+    check_view(request, server)
     folder = os.path.join(server_folder(server), dimension)
     try:
         entries = list(os.scandir(folder))
@@ -147,48 +217,36 @@ def load_players(server=DEFAULT):
         return []
 
 @app.get("/api/players")
-def get_players(server: str = DEFAULT):
+def get_players(request: Request, server: str = DEFAULT):
+    check_view(request, server)
     return load_players(server)
 
 @app.get("/tiles/players.json")
-def get_players_json():
+def get_players_json(request: Request):
+    check_view(request, DEFAULT)
     return load_players()
 
 
 # Only tile images are served; the rest of the tiles folder (including .git) stays private
 @app.get("/tiles/{path:path}")
-def get_tile(path: str):
+def get_tile(request: Request, path: str):
     pattern = r"([a-z0-9_-]+/)?(overworld|nether|the_end)/tile_-?\d+_-?\d+\.png"
     if not re.fullmatch(pattern, path):
         raise HTTPException(status_code=404, detail="No such tile")
     server, _, rest = path.partition("/")
+    server = server if path.count("/") == 2 else DEFAULT
+    check_view(request, server)
     full_path = os.path.join(server_folder(server), rest) if server in ARCHIVES else os.path.join(TILES_DIR, path)
     if not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="No such tile")
     # The page adds ?v=<version>, so a given URL never changes content
-    return FileResponse(full_path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
-
-
-# Password for deleting a map. Put your own in /etc/cmap-secret; the default is public.
-SECRET_FILE = "/etc/cmap-secret"
-
-
-def read_secret():
-    try:
-        with open(SECRET_FILE, "r", encoding="utf-8") as file:
-            return file.read().strip() or "qqqq"
-    except FileNotFoundError:
-        return "qqqq"
-
-
-def check_password(body):
-    if not hmac.compare_digest(str(body.get("password", "")).encode(), read_secret().encode()):
-        time.sleep(1)  # slows down guessing
-        raise HTTPException(status_code=403, detail="Wrong password")
+    kept_by = "private" if server in LOCKED else "public"
+    return FileResponse(full_path, headers={"Cache-Control": f"{kept_by}, max-age=31536000, immutable"})
 
 
 @app.get("/api/pins")
-def list_pins(server: str = DEFAULT):
+def list_pins(request: Request, server: str = DEFAULT):
+    check_view(request, server)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     rows = conn.execute("SELECT id, name, x, z FROM pins WHERE server = ? ORDER BY id", (clean_name(server),)).fetchall()
     conn.close()
@@ -228,7 +286,8 @@ def delete_pin(body: dict):
 
 
 @app.get("/api/homes")
-def list_homes(server: str = DEFAULT, dimension: str = "overworld"):
+def list_homes(request: Request, server: str = DEFAULT, dimension: str = "overworld"):
+    check_view(request, server)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     rows = conn.execute(
         "SELECT owner, name, x, z FROM homes WHERE server = ? AND dimension = ?", (clean_name(server), dimension)
@@ -312,7 +371,8 @@ def delete_map(body: dict):
 
 
 @app.get("/api/coordinates.db")
-def download_coordinates_db():
+def download_coordinates_db(request: Request):
+    check_view(request, *LOCKED)  # it holds every map
     # The file on disk is not a whole database while it is being written: recent
     # rows sit in the -wal file and pages change mid-send. Send a snapshot instead.
     handle, snapshot = tempfile.mkstemp(suffix=".db")
@@ -380,7 +440,8 @@ async def receive_inventory(request: Request):
 
 
 @app.get("/api/inventory")
-def get_inventory(player: str, server: str = DEFAULT):
+def get_inventory(request: Request, player: str, server: str = DEFAULT):
+    check_view(request, server)
     snapshot = inventory.load(server, player)
     if not snapshot:
         raise HTTPException(status_code=404, detail="No snapshot")

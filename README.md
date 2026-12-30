@@ -11,7 +11,7 @@ A live web map of where players have been on a Minecraft server.
 
 ## Server setup (Ubuntu)
 
-Create a **public** GitHub repo for the tiles, then run as root:
+Create a GitHub repo for the tiles (**private** if any map is locked, see Lock a map), then run as root:
 
 ```bash
 git clone https://github.com/yuan-miranda/cmap.git cmap-project
@@ -125,7 +125,7 @@ Gray values: 235, 232, 226, 217, 207, 194, 181, 166, 149, 131, 112, 92, 71, 48, 
 
 ## Player inventories
 
-The mod sends each player's inventory, ender chest and main statistics every 30 seconds when they change, and when the player leaves. Click a player's head on the map to see the inventory and ender chest. They are public to anyone who can open the site.
+The mod sends each player's inventory, ender chest and main statistics every 30 seconds when they change, and when the player leaves. Click a player's head on the map to see the inventory and ender chest. They are public to anyone who can open the map.
 
 `setup.sh` runs `cmap/get_textures.py`, which downloads the Minecraft client from Mojang to make the item pictures.
 
@@ -153,7 +153,20 @@ The password is `qqqq` until you set your own on the server:
 echo "your-password" > /etc/cmap-secret
 ```
 
+## Lock a map
+
+Maps in `LOCKED` in `cmap/servers.py` ask for a password before showing anything: tiles, players, homes, pins and inventories. The database download needs it too, since it holds every map. A browser stays unlocked for 30 days, or until a password changes.
+
+- A locked map stays shut until you set your own password in `/etc/cmap-secret` (see Delete a map).
+- That password can also delete things. To let people only view, give them a second one:
+
+```bash
+echo "another-password" > /etc/cmap-view-secret
+```
+
+- Make the tiles repo **private** on GitHub (Settings → General → Danger Zone). The lock does not cover what is there.
+
 ## Privacy and security
 
-- The tiles repo is public, so player names, positions and times are public.
-- The API has no authentication. Anyone who can reach the server can send positions or download the database.
+- If the tiles repo is public, so are the player names, positions and times in it, even for a locked map.
+- The API has no authentication. Anyone who can reach the server can send positions, and can download the database when no map is locked.

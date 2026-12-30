@@ -237,6 +237,7 @@ let homesShown = localStorage.getItem('homesShown') !== 'false';
 let focusedHomesOnly = localStorage.getItem('focusedHomesOnly') === 'true'; // only the selected player's
 
 async function updateHomePins() {
+    if (lockedServer) return;
     const target = map;
     let homes = [];
     try {
@@ -440,6 +441,7 @@ async function refreshTiles() {
     let tiles;
     try {
         const res = await fetch(`/api/tiles/${dimension}?server=${server}`);
+        if (server === getCurrentServer()) setLocked(res.status === 401);
         if (!res.ok) return;
         tiles = await res.json();
     } catch { return; }
@@ -1117,6 +1119,7 @@ async function fetchPlayerData() {
 }
 
 async function updatePlayerMarkers() {
+    if (lockedServer) { updatePlayerPanel(); return; }
     const data = await fetchPlayerData();
     if (!data) return;
     for (const { player_name, x, z, dimension, online, last_seen } of data) {
@@ -1419,6 +1422,53 @@ function openPlayerPopup(name) {
 // =====================================================================
 // CONTEXT MENU
 // =====================================================================
+
+// ---- locked worlds ----
+
+let lockedServer = null; // the world shown as locked; its data is not asked for until it is unlocked
+
+/** Covers the map of a locked world, and asks for the password the first time. */
+function setLocked(locked) {
+    const server = getCurrentServer();
+    document.getElementById('lockScreen').classList.toggle('hidden', !locked);
+    if (!locked) { lockedServer = null; return; }
+    if (lockedServer === server) return;
+    lockedServer = server;
+    closeContextMenu();
+    openUnlockDialog();
+}
+
+function openUnlockDialog() {
+    const server = getCurrentServer();
+    const dialog = document.getElementById('unlockDialog'), status = document.getElementById('unlockStatus');
+    const password = document.getElementById('unlockPassword');
+    document.getElementById('unlockName').textContent = ARCHIVE_LABELS[server] ?? server;
+    password.value = '';
+    status.textContent = '';
+    document.getElementById('unlockCancel').onclick = () => dialog.close();
+    document.getElementById('unlockForm').onsubmit = async (event) => {
+        event.preventDefault();
+        status.textContent = 'Checking...';
+        try {
+            const res = await fetch('/api/unlock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ server, password: password.value }),
+            });
+            if (!res.ok) {
+                status.textContent = { 403: 'Wrong password', 409: 'No password has been set on the server yet', 429: 'Too many tries, wait a moment' }[res.status] ?? 'Could not unlock it';
+                password.select();
+                return;
+            }
+        } catch {
+            status.textContent = 'Could not reach the server';
+            return;
+        }
+        dialog.close();
+        document.getElementById('dimensionType').dispatchEvent(new Event('change')); // loads the map
+    };
+    if (!dialog.open) dialog.showModal();
+}
 
 function openDeleteDialog() {
     const server = getCurrentServer();
@@ -1813,6 +1863,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     await initServerSelector();
     document.body.classList.toggle('solid-trails', localStorage.getItem('solidTrails') === 'true');
     initEventListeners();
+    document.getElementById('lockOpenBtn').onclick = openUnlockDialog;
     initDimensionSelector(); // triggers first map load + player fetch
     applyTileOutlineState();
     applyPlayerVisibility();
