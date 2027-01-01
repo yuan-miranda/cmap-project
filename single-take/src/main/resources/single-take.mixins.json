@@ -1,0 +1,6 @@
+{
+	"required": true,
+	"package": "net.yuanmiranda.singletake.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["EasyPlaceMixin", "OldEasyPlaceMixin"]
+}

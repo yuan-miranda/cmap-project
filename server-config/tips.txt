@@ -7,7 +7,7 @@ Going back: after you teleport somewhere, type /back to return to the spot you t
 Lost or too far out? Type /worldspawn to be taken back to the server's spawn point.
 Clans: play as a team with your friends. Type /clan to see how to create a clan, invite players, set ranks and give your group its own tag.
 Clan chat: type /cc and everything you say goes only to your clan. Type /cc again when you want to talk to everyone.
-Chat too busy? /focus mention shows only messages that name you, /focus discord shows only Discord chat, and /focus all shows everything again.
+Chat too busy? /focus mention shows only messages that name you, /focus discord shows only Discord chat, /focus discord+mention shows both, and /focus all shows everything again.
 Someone bothering you? Type /mute <name> to stop seeing their messages. Only you are affected, and /unmute <name> brings them back.
 Home warnings: you get a red message when someone comes near your home. If you trust them there, press [Ignore], and [Unignore] to undo it.
 Join our community: type /discord to get the invite link, then chat with everyone even when you are not in the game.

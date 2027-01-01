@@ -32,7 +32,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * /focus all|discord|mention picks what chat a player sees, /mute hides one person from them,
+ * /focus all|discord|mention|discord+mention picks what chat a player sees, /mute hides one person from them,
  * and /timeout (operators) stops someone from talking for a while. Saved in the world's chat.json.
  */
 public final class Chat {
@@ -42,7 +42,7 @@ public final class Chat {
 	private static final Pattern DURATION = Pattern.compile("(\\d{1,5})([smhd])");
 
 	private static final class Saved {
-		Map<String, String> modes = new HashMap<>();       // player id -> "discord" or "mention"
+		Map<String, String> modes = new HashMap<>();       // player id -> "discord", "mention" or "discord+mention"
 		Map<String, Set<String>> muted = new HashMap<>();  // player id -> names they muted
 		Map<String, Long> timeouts = new HashMap<>();      // name -> when it ends, in milliseconds
 	}
@@ -150,7 +150,7 @@ public final class Chat {
 				ServerPlayer player = c.getSource().getPlayerOrException();
 				return setMode(player, data.modes.containsKey(player.getStringUUID()) ? "all" : "mention");
 			});
-			for (String mode : List.of("all", "discord", "mention")) {
+			for (String mode : List.of("all", "discord", "mention", "discord+mention")) {
 				focus.then(Commands.literal(mode).executes(c -> setMode(c.getSource().getPlayerOrException(), mode)));
 			}
 			dispatcher.register(focus);
@@ -263,6 +263,7 @@ public final class Chat {
 		player.sendSystemMessage(Component.literal(switch (mode) {
 			case "discord" -> "Focus: Discord. Only Discord chat shows, plus clan chat and private messages. /focus all turns it off.";
 			case "mention" -> "Focus: mentions. Only chat that names you shows, plus clan chat and private messages. /focus all turns it off.";
+			case "discord+mention" -> "Focus: Discord and mentions. Only Discord chat and chat that names you shows, plus clan chat and private messages. /focus all turns it off.";
 			default -> "Focus off. You see all chat.";
 		}).withStyle(ChatFormatting.GOLD));
 		return 1;

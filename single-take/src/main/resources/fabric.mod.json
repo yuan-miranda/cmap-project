@@ -1,0 +1,14 @@
+{
+	"schemaVersion": 1,
+	"id": "single-take",
+	"version": "${version}",
+	"name": "Single Take",
+	"description": "Litematica Easy Place takes one block out of a shulker box in your inventory. Needed on the server and the client.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"mixins": [{ "config": "single-take.mixins.json", "environment": "client" }],
+	"entrypoints": { "main": ["net.yuanmiranda.singletake.SingleTake"] },
+	"depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" },
+	"suggests": { "litematica": "*" }
+}
