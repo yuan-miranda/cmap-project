@@ -1,0 +1,17 @@
+{
+	"schemaVersion": 1,
+	"id": "polaroid",
+	"version": "${version}",
+	"name": "Polaroid",
+	"description": "A camera that prints what you see as a map you can frame. Needed on the server and the client.",
+	"authors": ["yuan-miranda"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"mixins": [{ "config": "polaroid.mixins.json", "environment": "client" }],
+	"entrypoints": {
+		"main": ["net.yuanmiranda.polaroid.Polaroid"],
+		"client": ["net.yuanmiranda.polaroid.PolaroidClient"]
+	},
+	"depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" },
+	"suggests": { "image2map": "*" }
+}

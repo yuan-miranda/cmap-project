@@ -192,7 +192,7 @@ img {
 .preview-frame iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
 
 .home-pin, .home-pin span { cursor: pointer !important; }
-.home-pin span { display: flex; align-items: center; justify-content: center; border: 1px solid rgba(0, 0, 0, 0.6); background: #f2f2f2; color: #161616; }
+.home-pin span { display: flex; align-items: center; justify-content: center; border: 1px solid rgba(0, 0, 0, 0.6); background: #e5242a; color: #fff; }
 .home-pin svg { width: 66%; height: 66%; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; }
 
 /* Dark theme: the panels are dark already, so only the map changes. */

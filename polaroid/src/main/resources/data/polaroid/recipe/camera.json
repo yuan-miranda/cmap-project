@@ -1,0 +1,16 @@
+{
+	"type": "minecraft:crafting_shapeless",
+	"category": "equipment",
+	"ingredients": ["minecraft:spyglass", "minecraft:redstone"],
+	"result": {
+		"id": "minecraft:spyglass",
+		"count": 1,
+		"components": {
+			"minecraft:custom_name": { "text": "Polaroid Camera", "italic": false, "color": "light_purple" },
+			"minecraft:lore": [{ "text": "Right-click: photo. Left-click: viewfinder", "italic": false, "color": "gray" }],
+			"minecraft:custom_data": { "polaroid": true },
+			"minecraft:custom_model_data": { "strings": ["polaroid"] },
+			"minecraft:enchantment_glint_override": true
+		}
+	}
+}

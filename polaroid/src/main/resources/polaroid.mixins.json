@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "net.yuanmiranda.polaroid.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["CameraZoomMixin", "RaiseCameraMixin"],
+	"injectors": { "defaultRequire": 1 }
+}
